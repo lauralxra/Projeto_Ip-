@@ -1,4 +1,10 @@
-import { useEffect, useState } from 'react';
+import {
+  Component,
+  useEffect,
+  useState,
+  type ErrorInfo,
+  type ReactNode,
+} from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { NavBar } from './NavBar';
 import { User } from './UserBar';
@@ -14,6 +20,8 @@ import {
   X,
   Camera,
   Palette,
+  RotateCcw,
+  AlertTriangle,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -244,6 +252,64 @@ function gerarTonsFatia(corBase: string): string[] {
   ];
 }
 
+// UC018: tipos de gráfico disponíveis; o padrão é Área
+const TIPOS_GRAFICO = {
+  area: 'Área',
+  linha: 'Linha',
+  coluna: 'Colunas',
+  pizza: 'Pizza',
+  rosca: 'Rosca',
+} as const;
+type TipoGrafico = keyof typeof TIPOS_GRAFICO;
+const TIPO_GRAFICO_PADRAO: TipoGrafico = 'area';
+const ehTipoGrafico = (valor: string): valor is TipoGrafico =>
+  Object.prototype.hasOwnProperty.call(TIPOS_GRAFICO, valor);
+
+// CT-018.03: Pizza/Rosca mostram partes de um todo; para séries que não se somam
+// ou com muitos períodos a leitura fica enganosa, então pedimos confirmação
+function motivoNaoRecomendado(
+  tipo: TipoGrafico,
+  tipoDado: string | undefined,
+  valores: number[],
+): string | null {
+  if (tipo !== 'pizza' && tipo !== 'rosca') return null;
+  if (tipoDado === 'PERCENTUAL') {
+    return 'Indicadores percentuais não se somam, então as fatias não representam partes de um total.';
+  }
+  if (valores.length < 2) {
+    return 'Com menos de dois períodos não há partes para comparar.';
+  }
+  if (valores.length > 6) {
+    return `São ${valores.length} períodos: fatias demais dificultam a leitura da evolução.`;
+  }
+  if (valores.some((v) => v <= 0)) {
+    return 'Há períodos com valor zero ou negativo, que não aparecem como fatias.';
+  }
+  return null;
+}
+
+// CT-018.05: se o gráfico falhar ao renderizar no novo tipo, o card não quebra:
+// avisa o pai, que volta ao tipo anterior e exibe a mensagem de erro
+class GraficoBoundary extends Component<
+  { onErro: (erro: Error) => void; children: ReactNode },
+  { falhou: boolean }
+> {
+  state = { falhou: false };
+
+  static getDerivedStateFromError() {
+    return { falhou: true };
+  }
+
+  componentDidCatch(erro: Error, info: ErrorInfo) {
+    console.error('Erro ao renderizar gráfico:', erro, info.componentStack);
+    this.props.onErro(erro);
+  }
+
+  render() {
+    return this.state.falhou ? null : this.props.children;
+  }
+}
+
 // CT-019.02: exportação individual do card em PNG ou PDF
 function BotoesExportarCard({
   cardId,
@@ -304,9 +370,74 @@ export default function TelaDashboard() {
     { nucleoId: string | null; _count: { id: number } }[]
   >([]);
   const [menuExportacaoAberto, setMenuExportacaoAberto] = useState(false);
-  const [tiposGraficos, setTiposGraficos] = useState<Record<string, string>>(
-    {},
-  );
+  const [tiposGraficos, setTiposGraficos] = useState<
+    Record<string, TipoGrafico>
+  >({});
+  // Último tipo que renderizou sem erro, para restaurar em caso de falha
+  const [tiposAnteriores, setTiposAnteriores] = useState<
+    Record<string, TipoGrafico>
+  >({});
+  const [errosGrafico, setErrosGrafico] = useState<Record<string, string>>({});
+  const [confirmacaoTipo, setConfirmacaoTipo] = useState<{
+    indicadorId: string;
+    nome: string;
+    tipo: TipoGrafico;
+    motivo: string;
+  } | null>(null);
+
+  const tipoDoGrafico = (indicadorId: string) =>
+    tiposGraficos[indicadorId] ?? TIPO_GRAFICO_PADRAO;
+
+  const aplicarTipoGrafico = (indicadorId: string, tipo: string) => {
+    if (!ehTipoGrafico(tipo)) {
+      setErrosGrafico((e) => ({
+        ...e,
+        [indicadorId]:
+          'Tipo de gráfico inválido. A visualização anterior foi mantida.',
+      }));
+      return;
+    }
+    setTiposAnteriores((a) => ({
+      ...a,
+      [indicadorId]: tipoDoGrafico(indicadorId),
+    }));
+    setErrosGrafico(({ [indicadorId]: _removido, ...resto }) => resto);
+    setTiposGraficos((t) => ({ ...t, [indicadorId]: tipo }));
+  };
+
+  const solicitarTipoGrafico = (
+    indicador: IndicadorDashboard,
+    tipo: string,
+    valores: number[],
+  ) => {
+    const motivo = ehTipoGrafico(tipo)
+      ? motivoNaoRecomendado(tipo, indicador.tipoDado, valores)
+      : null;
+    if (motivo && ehTipoGrafico(tipo)) {
+      setConfirmacaoTipo({
+        indicadorId: indicador.id,
+        nome: indicador.nome,
+        tipo,
+        motivo,
+      });
+      return;
+    }
+    aplicarTipoGrafico(indicador.id, tipo);
+  };
+
+  const falhaAoRenderizarGrafico = (indicadorId: string) => {
+    const falhou = tipoDoGrafico(indicadorId);
+    const anterior = tiposAnteriores[indicadorId] ?? TIPO_GRAFICO_PADRAO;
+    const recuperavel = anterior !== falhou;
+    setTiposGraficos((t) => ({
+      ...t,
+      [indicadorId]: recuperavel ? anterior : TIPO_GRAFICO_PADRAO,
+    }));
+    setErrosGrafico((e) => ({
+      ...e,
+      [indicadorId]: `Não foi possível exibir o gráfico como ${TIPOS_GRAFICO[falhou]}. A visualização anterior foi mantida.`,
+    }));
+  };
   const [corPadraoGlobal, setCorPadraoGlobal] = useState('#832b62');
   const [coresGraficos, setCoresGraficos] = useState<Record<string, string>>(
     {},
@@ -1518,21 +1649,37 @@ export default function TelaDashboard() {
                     <span className="text-xs text-slate-500">Visualização</span>
 
                     <select
-                      value={tiposGraficos[indicador.id] || 'area'}
+                      value={tipoDoGrafico(indicador.id)}
                       onChange={(e) =>
-                        setTiposGraficos((anteriores) => ({
-                          ...anteriores,
-                          [indicador.id]: e.target.value,
-                        }))
+                        solicitarTipoGrafico(
+                          indicador,
+                          e.target.value,
+                          dadosHistoricoTrimestres.map((d) => d.valor),
+                        )
                       }
                       className="text-xs border border-slate-200 rounded-lg px-2.5 py-1.5 bg-white text-slate-700 focus:outline-none"
                     >
-                      <option value="area">Área</option>
-                      <option value="linha">Linha</option>
-                      <option value="coluna">Colunas</option>
-                      <option value="pizza">Pizza</option>
-                      <option value="rosca">Rosca</option>
+                      {Object.entries(TIPOS_GRAFICO).map(([valor, rotulo]) => (
+                        <option key={valor} value={valor}>
+                          {rotulo}
+                        </option>
+                      ))}
                     </select>
+
+                    {/* CT-018.04: volta ao tipo padrão (Área) */}
+                    {tipoDoGrafico(indicador.id) !== TIPO_GRAFICO_PADRAO && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          aplicarTipoGrafico(indicador.id, TIPO_GRAFICO_PADRAO)
+                        }
+                        className="flex items-center gap-1 text-xs text-slate-500 hover:text-[#832b62] cursor-pointer"
+                        title="Restaurar o tipo de gráfico padrão (Área)"
+                      >
+                        <RotateCcw size={12} />
+                        <span>Restaurar padrão</span>
+                      </button>
+                    )}
                   </div>
 
                   {/* Seletor de Cores do Gráfico */}
@@ -1582,155 +1729,185 @@ export default function TelaDashboard() {
                   </div>
                 </div>
 
+                {errosGrafico[indicador.id] && (
+                  <p
+                    role="alert"
+                    className="no-export flex items-center gap-1.5 text-xs text-rose-700 bg-rose-50 border border-rose-100 rounded-lg px-2.5 py-1.5 mb-2"
+                  >
+                    <AlertTriangle size={13} className="shrink-0" />
+                    {errosGrafico[indicador.id]}
+                  </p>
+                )}
+
                 <div className="h-64 w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <>
-                      {(tiposGraficos[indicador.id] || 'area') === 'area' && (
-                        <AreaChart
-                          data={dadosHistoricoTrimestres}
-                          margin={{ top: 22, right: 18, left: -10, bottom: 0 }}
-                        >
-                          <defs>
-                            <linearGradient
-                              id={`corIndicador-${indicador.id}`}
-                              x1="0"
-                              y1="0"
-                              x2="0"
-                              y2="1"
-                            >
-                              <stop
-                                offset="5%"
-                                stopColor={corAtual}
-                                stopOpacity={0.3}
-                              />
-                              <stop
-                                offset="95%"
-                                stopColor={corAtual}
-                                stopOpacity={0}
-                              />
-                            </linearGradient>
-                          </defs>
-                          <CartesianGrid strokeDasharray="3 3" />
-                          <XAxis dataKey="periodo" fontSize={12} />
-                          <YAxis fontSize={12} />
-                          <Tooltip />
-                          <Area
-                            type="monotone"
-                            dataKey="valor"
-                            stroke={corAtual}
-                            strokeWidth={3}
-                            fill={`url(#corIndicador-${indicador.id})`}
-                            isAnimationActive={false}
-                            dot={{
-                              r: 4,
-                              fill: corAtual,
-                              stroke: '#ffffff',
-                              strokeWidth: 2,
-                            }}
-                          >
-                            <LabelList
-                              dataKey="valor"
-                              position="top"
-                              offset={8}
-                              fill="#4a1836"
-                              fontSize={11}
-                              fontWeight={600}
-                            />
-                          </Area>
-                        </AreaChart>
-                      )}
-
-                      {tiposGraficos[indicador.id] === 'linha' && (
-                        <LineChart
-                          data={dadosHistoricoTrimestres}
-                          margin={{ top: 22, right: 18, left: -10, bottom: 0 }}
-                        >
-                          <CartesianGrid strokeDasharray="3 3" />
-                          <XAxis dataKey="periodo" fontSize={12} />
-                          <YAxis fontSize={12} />
-                          <Tooltip />
-                          <Line
-                            type="monotone"
-                            dataKey="valor"
-                            stroke={corAtual}
-                            strokeWidth={3}
-                            isAnimationActive={false}
-                            dot={{
-                              r: 4,
-                              fill: corAtual,
-                              stroke: '#ffffff',
-                              strokeWidth: 2,
-                            }}
-                          >
-                            <LabelList
-                              dataKey="valor"
-                              position="top"
-                              offset={8}
-                              fill="#4a1836"
-                              fontSize={11}
-                              fontWeight={600}
-                            />
-                          </Line>
-                        </LineChart>
-                      )}
-
-                      {tiposGraficos[indicador.id] === 'coluna' && (
-                        <BarChart
-                          data={dadosHistoricoTrimestres}
-                          margin={{ top: 22, right: 18, left: -10, bottom: 0 }}
-                        >
-                          <CartesianGrid strokeDasharray="3 3" />
-                          <XAxis dataKey="periodo" fontSize={12} />
-                          <YAxis fontSize={12} />
-                          <Tooltip />
-                          <Bar
-                            dataKey="valor"
-                            fill={corAtual}
-                            radius={[5, 5, 0, 0]}
-                            isAnimationActive={false}
-                          >
-                            <LabelList
-                              dataKey="valor"
-                              position="top"
-                              offset={6}
-                              fill="#4a1836"
-                              fontSize={11}
-                              fontWeight={600}
-                            />
-                          </Bar>
-                        </BarChart>
-                      )}
-
-                      {(tiposGraficos[indicador.id] === 'pizza' ||
-                        tiposGraficos[indicador.id] === 'rosca') && (
-                        <PieChart>
-                          <Tooltip />
-                          <Legend />
-                          <Pie
+                  <GraficoBoundary
+                    key={tipoDoGrafico(indicador.id)}
+                    onErro={() => falhaAoRenderizarGrafico(indicador.id)}
+                  >
+                    <ResponsiveContainer width="100%" height="100%">
+                      <>
+                        {tipoDoGrafico(indicador.id) === 'area' && (
+                          <AreaChart
                             data={dadosHistoricoTrimestres}
-                            dataKey="valor"
-                            nameKey="periodo"
-                            cx="50%"
-                            cy="50%"
-                            outerRadius={80}
-                            innerRadius={
-                              tiposGraficos[indicador.id] === 'rosca' ? 45 : 0
-                            }
-                            isAnimationActive={false}
-                            label={({ name, value }) => `${name}: ${value}`}
-                            labelLine={true}
+                            margin={{
+                              top: 22,
+                              right: 18,
+                              left: -10,
+                              bottom: 0,
+                            }}
                           >
-                            {dadosHistoricoTrimestres.map((_, index) => (
-                              <Cell
-                                key={`fatia-${indicador.id}-${index}`}
-                                fill={gerarTonsFatia(corAtual)[index % 5]}
+                            <defs>
+                              <linearGradient
+                                id={`corIndicador-${indicador.id}`}
+                                x1="0"
+                                y1="0"
+                                x2="0"
+                                y2="1"
+                              >
+                                <stop
+                                  offset="5%"
+                                  stopColor={corAtual}
+                                  stopOpacity={0.3}
+                                />
+                                <stop
+                                  offset="95%"
+                                  stopColor={corAtual}
+                                  stopOpacity={0}
+                                />
+                              </linearGradient>
+                            </defs>
+                            <CartesianGrid strokeDasharray="3 3" />
+                            <XAxis dataKey="periodo" fontSize={12} />
+                            <YAxis fontSize={12} />
+                            <Tooltip />
+                            <Area
+                              type="monotone"
+                              dataKey="valor"
+                              stroke={corAtual}
+                              strokeWidth={3}
+                              fill={`url(#corIndicador-${indicador.id})`}
+                              isAnimationActive={false}
+                              dot={{
+                                r: 4,
+                                fill: corAtual,
+                                stroke: '#ffffff',
+                                strokeWidth: 2,
+                              }}
+                            >
+                              <LabelList
+                                dataKey="valor"
+                                position="top"
+                                offset={8}
+                                fill="#4a1836"
+                                fontSize={11}
+                                fontWeight={600}
                               />
-                            ))}
-                          </Pie>
-                        </PieChart>
-                      )}
-                    </>
-                  </ResponsiveContainer>
+                            </Area>
+                          </AreaChart>
+                        )}
+
+                        {tipoDoGrafico(indicador.id) === 'linha' && (
+                          <LineChart
+                            data={dadosHistoricoTrimestres}
+                            margin={{
+                              top: 22,
+                              right: 18,
+                              left: -10,
+                              bottom: 0,
+                            }}
+                          >
+                            <CartesianGrid strokeDasharray="3 3" />
+                            <XAxis dataKey="periodo" fontSize={12} />
+                            <YAxis fontSize={12} />
+                            <Tooltip />
+                            <Line
+                              type="monotone"
+                              dataKey="valor"
+                              stroke={corAtual}
+                              strokeWidth={3}
+                              isAnimationActive={false}
+                              dot={{
+                                r: 4,
+                                fill: corAtual,
+                                stroke: '#ffffff',
+                                strokeWidth: 2,
+                              }}
+                            >
+                              <LabelList
+                                dataKey="valor"
+                                position="top"
+                                offset={8}
+                                fill="#4a1836"
+                                fontSize={11}
+                                fontWeight={600}
+                              />
+                            </Line>
+                          </LineChart>
+                        )}
+
+                        {tipoDoGrafico(indicador.id) === 'coluna' && (
+                          <BarChart
+                            data={dadosHistoricoTrimestres}
+                            margin={{
+                              top: 22,
+                              right: 18,
+                              left: -10,
+                              bottom: 0,
+                            }}
+                          >
+                            <CartesianGrid strokeDasharray="3 3" />
+                            <XAxis dataKey="periodo" fontSize={12} />
+                            <YAxis fontSize={12} />
+                            <Tooltip />
+                            <Bar
+                              dataKey="valor"
+                              fill={corAtual}
+                              radius={[5, 5, 0, 0]}
+                              isAnimationActive={false}
+                            >
+                              <LabelList
+                                dataKey="valor"
+                                position="top"
+                                offset={6}
+                                fill="#4a1836"
+                                fontSize={11}
+                                fontWeight={600}
+                              />
+                            </Bar>
+                          </BarChart>
+                        )}
+
+                        {(tipoDoGrafico(indicador.id) === 'pizza' ||
+                          tipoDoGrafico(indicador.id) === 'rosca') && (
+                          <PieChart>
+                            <Tooltip />
+                            <Legend />
+                            <Pie
+                              data={dadosHistoricoTrimestres}
+                              dataKey="valor"
+                              nameKey="periodo"
+                              cx="50%"
+                              cy="50%"
+                              outerRadius={80}
+                              innerRadius={
+                                tipoDoGrafico(indicador.id) === 'rosca' ? 45 : 0
+                              }
+                              isAnimationActive={false}
+                              label={({ name, value }) => `${name}: ${value}`}
+                              labelLine={true}
+                            >
+                              {dadosHistoricoTrimestres.map((_, index) => (
+                                <Cell
+                                  key={`fatia-${indicador.id}-${index}`}
+                                  fill={gerarTonsFatia(corAtual)[index % 5]}
+                                />
+                              ))}
+                            </Pie>
+                          </PieChart>
+                        )}
+                      </>
+                    </ResponsiveContainer>
+                  </GraficoBoundary>
                 </div>
               </div>
             );
@@ -1872,6 +2049,61 @@ export default function TelaDashboard() {
           })()}
         </div>
       </main>
+
+      {/* CT-018.03: confirmação de tipo de gráfico pouco recomendado */}
+      {confirmacaoTipo && (
+        <div
+          className="fixed inset-0 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4 z-50"
+          onClick={() => setConfirmacaoTipo(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="titulo-confirmar-tipo"
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl p-7 max-w-md w-full shadow-2xl"
+          >
+            <div className="flex items-center gap-2.5 mb-3 text-amber-700">
+              <AlertTriangle size={20} />
+              <h2
+                id="titulo-confirmar-tipo"
+                className="text-lg font-bold text-slate-900"
+              >
+                Tipo de gráfico pouco recomendado
+              </h2>
+            </div>
+            <p className="text-sm text-slate-700 mb-1">
+              Exibir <strong>{confirmacaoTipo.nome}</strong> como{' '}
+              <strong>{TIPOS_GRAFICO[confirmacaoTipo.tipo]}</strong>?
+            </p>
+            <p className="text-xs text-slate-500 mb-6">
+              {confirmacaoTipo.motivo} Recomendamos Área ou Colunas.
+            </p>
+            <div className="flex gap-3">
+              <button
+                type="button"
+                onClick={() => setConfirmacaoTipo(null)}
+                className="flex-1 py-2.5 rounded-full border border-slate-800 text-slate-800 font-medium text-xs cursor-pointer"
+              >
+                Manter atual
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  aplicarTipoGrafico(
+                    confirmacaoTipo.indicadorId,
+                    confirmacaoTipo.tipo,
+                  );
+                  setConfirmacaoTipo(null);
+                }}
+                className="flex-1 py-2.5 rounded-full bg-[#3a182d] text-white font-medium text-xs cursor-pointer"
+              >
+                Aplicar mesmo assim
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ==================== BARRA DO USUÁRIO ========================== */}
       <div
