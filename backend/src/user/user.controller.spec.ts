@@ -3,6 +3,7 @@ import { Role } from '@prisma/client';
 import { UserController } from './user.controller';
 import { UserService } from './user.service';
 import { NucleoService } from '../nucleo/nucleo.service';
+import { EmailConfirmacaoService } from './email-confirmacao.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AuthenticatedRequest } from '../auth/interface/request.interface';
 
@@ -15,6 +16,11 @@ describe('UserController', () => {
     updateEmail: jest.Mock;
   };
   let nucleoService: { findAssociados: jest.Mock };
+  let emailConfirmacao: {
+    pendente: jest.Mock;
+    reenviar: jest.Mock;
+    confirmar: jest.Mock;
+  };
 
   beforeEach(async () => {
     userService = {
@@ -28,11 +34,17 @@ describe('UserController', () => {
         .mockResolvedValue({ id: 'usuario-uuid', email: 'novo@exemplo.com' }),
     };
     nucleoService = { findAssociados: jest.fn().mockResolvedValue([]) };
+    emailConfirmacao = {
+      pendente: jest.fn().mockResolvedValue(null),
+      reenviar: jest.fn().mockResolvedValue({ message: 'ok' }),
+      confirmar: jest.fn().mockResolvedValue({ message: 'ok' }),
+    };
     const module: TestingModule = await Test.createTestingModule({
       controllers: [UserController],
       providers: [
         { provide: UserService, useValue: userService },
         { provide: NucleoService, useValue: nucleoService },
+        { provide: EmailConfirmacaoService, useValue: emailConfirmacao },
       ],
     })
       .overrideGuard(JwtAuthGuard)
@@ -127,5 +139,29 @@ describe('UserController', () => {
       'novo@exemplo.com',
       { id: 'admin-uuid', ip: '203.0.113.7' },
     );
+  });
+
+  describe('confirmação de troca de e-mail (UC005)', () => {
+    const req = {
+      user: { id: 'usuario-uuid', role: Role.EQUIPE_GESTAO },
+    } as AuthenticatedRequest;
+
+    it('consulta a troca pendente do usuário autenticado', async () => {
+      await controller.emailPendente(req);
+      expect(emailConfirmacao.pendente).toHaveBeenCalledWith('usuario-uuid');
+    });
+
+    it('reenvia a confirmação do usuário autenticado (CT-005.05)', async () => {
+      await controller.reenviarConfirmacaoEmail(req);
+      expect(emailConfirmacao.reenviar).toHaveBeenCalledWith('usuario-uuid');
+    });
+
+    it('confirma o e-mail com o token do link e o IP', async () => {
+      await controller.confirmarEmail({ token: 'abc' }, '203.0.113.7');
+      expect(emailConfirmacao.confirmar).toHaveBeenCalledWith(
+        'abc',
+        '203.0.113.7',
+      );
+    });
   });
 });

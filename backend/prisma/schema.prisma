@@ -159,6 +159,7 @@ model User {
 
   accessibility        UserAccessibility?
   resetTokens          PasswordResetToken[]
+  emailChangeTokens    EmailChangeToken[]
   nucleos              UserNucleo[]
   programasResponsavel Programa[]           @relation("ProgramaResponsavel")
   programasParticipante ProgramaParticipante[]
@@ -190,6 +191,23 @@ model UserAccessibility {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("user_accessibility")
+}
+
+// UC005: a troca de e-mail do próprio perfil só vale após confirmar o link enviado
+// ao novo endereço. Guarda apenas o hash (SHA-256) do token do link.
+model EmailChangeToken {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  novoEmail String   @map("novo_email") @db.VarChar(150)
+  tokenHash String   @unique @map("token_hash") @db.VarChar(64)
+  expiraEm  DateTime @map("expira_em") @db.Timestamptz(6)
+  usado     Boolean  @default(false)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, usado])
+  @@map("email_change_tokens")
 }
 
 model PasswordResetToken {

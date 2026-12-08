@@ -12,6 +12,7 @@ import { App } from 'supertest/types';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AuthenticatedRequest } from '../auth/interface/request.interface';
 import { NucleoService } from '../nucleo/nucleo.service';
+import { EmailConfirmacaoService } from './email-confirmacao.service';
 import { UserController } from './user.controller';
 import { UserService } from './user.service';
 
@@ -24,6 +25,8 @@ class FakeJwtGuard implements CanActivate {
     return true;
   }
 }
+
+const emailConfirmacao = {};
 
 describe('GET /users/me/nucleos', () => {
   let app: INestApplication<App>;
@@ -45,6 +48,7 @@ describe('GET /users/me/nucleos', () => {
       providers: [
         { provide: UserService, useValue: {} },
         { provide: NucleoService, useValue: nucleoService },
+        { provide: EmailConfirmacaoService, useValue: emailConfirmacao },
       ],
     })
       .overrideGuard(JwtAuthGuard)
@@ -121,6 +125,7 @@ describe('Rotas de /users', () => {
       providers: [
         { provide: UserService, useValue: userService },
         { provide: NucleoService, useValue: {} },
+        { provide: EmailConfirmacaoService, useValue: emailConfirmacao },
       ],
     })
       .overrideGuard(JwtAuthGuard)
@@ -195,6 +200,7 @@ describe('PATCH /users/profile (UC04 — validação HTTP de nome)', () => {
       providers: [
         { provide: UserService, useValue: userService },
         { provide: NucleoService, useValue: {} },
+        { provide: EmailConfirmacaoService, useValue: emailConfirmacao },
       ],
     })
       .overrideGuard(JwtAuthGuard)
