@@ -15,7 +15,8 @@ import { UpdateProgramaDto } from './dto/update-programa.dto';
 import { FilterProgramaDto } from './dto/filter-programa.dto';
 
 // Mesmo critério dos núcleos (RN02): Administrador e Comunicação veem todos os programas;
-// Diretor de Núcleo e Equipe de Gestão, os dos seus núcleos e os institucionais (sem núcleo)
+// Diretor de Núcleo vê só os dos seus núcleos (como no Dashboard); Equipe de Gestão vê
+// os dos seus núcleos e os institucionais (sem núcleo)
 const PERFIS_ACESSO_GLOBAL: Role[] = [
   Role.ADMINISTRADOR,
   Role.EQUIPE_COMUNICACAO,
@@ -405,11 +406,16 @@ export class ProgramaService {
   ): Prisma.ProgramaWhereInput {
     if (PERFIS_ACESSO_GLOBAL.includes(usuario.role)) return {};
 
+    const dosSeusNucleos: Prisma.ProgramaWhereInput = {
+      nucleo: { users: { some: { userId: usuario.id } } },
+    };
+
+    // CT-029: Diretor de Núcleo não enxerga programas institucionais nem de
+    // outros núcleos
+    if (usuario.role === Role.DIRETORES_NUCLEOS) return dosSeusNucleos;
+
     return {
-      OR: [
-        { nucleoId: null },
-        { nucleo: { users: { some: { userId: usuario.id } } } },
-      ],
+      OR: [{ nucleoId: null }, dosSeusNucleos],
     };
   }
 

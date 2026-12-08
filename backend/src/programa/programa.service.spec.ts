@@ -15,6 +15,7 @@ const OUTRO_NUCLEO = '8d3b2e4a-3f5c-4e7d-a01b-2c3d4e5f6071';
 const autor = { id: 'admin-uuid', ip: '203.0.113.7' };
 const admin = { id: 'admin-uuid', role: Role.ADMINISTRADOR };
 const diretor = { id: 'diretor-uuid', role: Role.DIRETORES_NUCLEOS };
+const gestao = { id: 'gestao-uuid', role: Role.EQUIPE_GESTAO };
 
 const programaAtual = {
   id: PROGRAMA_ID,
@@ -299,13 +300,23 @@ describe('ProgramaService', () => {
       });
     });
 
-    it('diretor só vê programas dos seus núcleos e os institucionais', async () => {
+    it('diretor só vê programas dos seus núcleos, sem os institucionais (CT-029)', async () => {
       await service.findAll({}, diretor);
+
+      const where = argumento(prisma.programa.findMany).where;
+      expect(where).toMatchObject({
+        nucleo: { users: { some: { userId: diretor.id } } },
+      });
+      expect(where).not.toHaveProperty('OR');
+    });
+
+    it('equipe de gestão vê programas dos seus núcleos e os institucionais', async () => {
+      await service.findAll({}, gestao);
 
       expect(argumento(prisma.programa.findMany).where).toMatchObject({
         OR: [
           { nucleoId: null },
-          { nucleo: { users: { some: { userId: diretor.id } } } },
+          { nucleo: { users: { some: { userId: gestao.id } } } },
         ],
       });
     });
@@ -353,6 +364,7 @@ describe('ProgramaService', () => {
         id: PROGRAMA_ID,
         deletedAt: null,
         status: StatusRegistro.ATIVO,
+        nucleo: { users: { some: { userId: diretor.id } } },
       });
     });
   });
