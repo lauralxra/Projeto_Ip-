@@ -167,6 +167,11 @@ export default function TelaNucleos() {
     return () => clearTimeout(timer);
   }, [mensagemFeedback]);
 
+  // CT-022.05: a pesquisa roda sobre a lista carregada; se a carga falhar, a tela
+  // mostra o erro no lugar dos resultados (com opção de tentar de novo)
+  const [carregandoNucleos, setCarregandoNucleos] = useState(true);
+  const [erroCarregamento, setErroCarregamento] = useState<string | null>(null);
+
   // GET /nucleos já respeita o perfil (ADM/EC veem todos; DN/EG, os vinculados)
   const carregarNucleos = async () => {
     try {
@@ -174,12 +179,17 @@ export default function TelaNucleos() {
         '/nucleos?limite=100',
       );
       setNucleos(itens.map(nucleoDaApi));
+      setErroCarregamento(null);
       // A sessão guarda todos os núcleos (histórico continua visível no Dashboard);
       // seletores de novos cadastros filtram pelos ATIVOS (RN02)
       definirNucleosDoUsuario(itens);
     } catch (erro) {
       console.error('Erro ao carregar núcleos:', erro);
-      alert('Não foi possível carregar os núcleos: ' + mensagemDeErro(erro));
+      setErroCarregamento(
+        'Não foi possível pesquisar os núcleos: ' + mensagemDeErro(erro),
+      );
+    } finally {
+      setCarregandoNucleos(false);
     }
   };
 
@@ -223,7 +233,7 @@ export default function TelaNucleos() {
           ? statusAtual === 'ATIVO'
           : statusAtual !== 'ATIVO';
 
-    const termo = termoPesquisa.toLowerCase();
+    const termo = termoPesquisa.trim().toLowerCase();
     const matchBusca =
       n.nome.toLowerCase().includes(termo) ||
       n.sigla.toLowerCase().includes(termo) ||
@@ -628,6 +638,47 @@ export default function TelaNucleos() {
             ''
           )}
         </div>
+
+        {erroCarregamento && (
+          <div
+            role="alert"
+            className="mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 px-5 py-4 text-sm text-rose-700"
+          >
+            <div className="flex items-center gap-2.5">
+              <AlertTriangle size={18} className="shrink-0" />
+              <span>{erroCarregamento}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setCarregandoNucleos(true);
+                void carregarNucleos();
+              }}
+              className="shrink-0 rounded-full border border-rose-300 px-4 py-1.5 text-xs font-semibold hover:bg-rose-100 cursor-pointer"
+            >
+              Tentar novamente
+            </button>
+          </div>
+        )}
+
+        {carregandoNucleos && (
+          <p className="mb-6 text-sm text-slate-500" role="status">
+            Carregando núcleos...
+          </p>
+        )}
+
+        {!carregandoNucleos &&
+          !erroCarregamento &&
+          nucleosFiltrados.length === 0 && (
+            <div
+              role="status"
+              className="mb-6 rounded-2xl border border-[#832b62]/20 bg-[#f2eff4] p-8 text-center text-sm text-[#3b142f]"
+            >
+              {termoPesquisa.trim()
+                ? `Nenhum núcleo encontrado para "${termoPesquisa.trim()}".`
+                : 'Nenhum núcleo encontrado.'}
+            </div>
+          )}
 
         {/* Lista de Núcleos (Cards) */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
