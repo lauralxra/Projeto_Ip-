@@ -4,6 +4,8 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
+  HttpStatus,
   Ip,
   Param,
   ParseUUIDPipe,
@@ -42,6 +44,9 @@ import type { AuthenticatedRequest } from '../auth/interface/request.interface';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
+import { ConfirmarEmailDto } from './dto/confirmar-email.dto';
+import { EmailConfirmacaoService } from './email-confirmacao.service';
+import { Public } from '../auth/public.decorator';
 
 @ApiTags('user')
 @ApiBearerAuth('JWT-auth')
@@ -50,6 +55,7 @@ export class UserController {
   constructor(
     private readonly userService: UserService,
     private readonly nucleoService: NucleoService,
+    private readonly emailConfirmacao: EmailConfirmacaoService,
   ) {}
 
   @Post()
@@ -126,6 +132,29 @@ export class UserController {
       id: req.user.id,
       ip,
     });
+  }
+
+  // UC005: troca de e-mail aguardando confirmação (null se não houver)
+  @Get('profile/email/pendente')
+  @UseGuards(JwtAuthGuard)
+  emailPendente(@Req() req: AuthenticatedRequest) {
+    return this.emailConfirmacao.pendente(req.user.id);
+  }
+
+  // CT-005.05: reenvia o link de confirmação para o novo e-mail
+  @Post('profile/email/reenviar')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  reenviarConfirmacaoEmail(@Req() req: AuthenticatedRequest) {
+    return this.emailConfirmacao.reenviar(req.user.id);
+  }
+
+  // Rota pública: quem abre o link pode não estar logado; o token comprova a posse do e-mail
+  @Public()
+  @Post('confirmar-email')
+  @HttpCode(HttpStatus.OK)
+  confirmarEmail(@Body() dto: ConfirmarEmailDto, @Ip() ip: string) {
+    return this.emailConfirmacao.confirmar(dto.token, ip);
   }
 
   @Patch('profile/password')

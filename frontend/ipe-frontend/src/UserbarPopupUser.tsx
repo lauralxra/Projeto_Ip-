@@ -18,6 +18,7 @@ import {
   trocarPropriaSenha,
 } from './api/usuarios';
 import { atualizarUsuarioSessao, encerrarSessaoLocal } from './routes/sessao';
+import { EmailPendenteAviso, type EmailPendente } from './EmailPendenteAviso';
 import {
   nomeFoiAlterado,
   sanitizarNomeUsuario,
@@ -528,6 +529,25 @@ export function UserbarPopupUser({
   const [usuarioSelecionado, setUserSelecionado] = useState<Usuario>();
 
   const [modalEdicao, setModalEdicao] = useState(false);
+  // UC005: troca de e-mail aguardando confirmação pelo link
+  const [emailPendente, setEmailPendente] = useState<EmailPendente | null>(
+    null,
+  );
+  const [mensagemEmail, setMensagemEmail] = useState<string | null>(null);
+
+  useEffect(() => {
+    let ativo = true;
+    apiFetch<EmailPendente | null>('/users/profile/email/pendente')
+      .then((pendente) => {
+        if (ativo) setEmailPendente(pendente);
+      })
+      .catch((erro) =>
+        console.error('Erro ao consultar e-mail pendente:', erro),
+      );
+    return () => {
+      ativo = false;
+    };
+  }, []);
 
   const abrirEditModal = (user: Usuario) => {
     setUserSelecionado(user);
@@ -578,16 +598,32 @@ export function UserbarPopupUser({
       }
 
       if (Object.keys(alteracoes).length > 0) {
-        const atualizado = await apiFetch<{ nome?: string; email?: string }>(
-          '/users/profile',
+        const atualizado = await apiFetch<
           {
-            method: 'PATCH',
-            body: JSON.stringify(alteracoes),
-          },
-        );
+            nome?: string;
+            email?: string;
+            message?: string;
+          } & Partial<EmailPendente>
+        >('/users/profile', {
+          method: 'PATCH',
+          body: JSON.stringify(alteracoes),
+        });
 
         const nomePersistido = atualizado?.nome ?? alteracoes.name;
-        const emailPersistido = atualizado?.email ?? alteracoes.email;
+        // O novo e-mail só passa a valer após a confirmação pelo link (UC005):
+        // até lá a sessão mantém o e-mail atual devolvido pela API
+        const emailPersistido = atualizado?.email;
+
+        if (atualizado?.emailPendente && atualizado.expiraEm) {
+          setEmailPendente({
+            emailPendente: atualizado.emailPendente,
+            expiraEm: atualizado.expiraEm,
+          });
+          setMensagemEmail(
+            atualizado.message ??
+              'Um e-mail de confirmação foi enviado para o novo endereço.',
+          );
+        }
 
         if (nomePersistido) UsuarioAtual.nome = nomePersistido;
         if (emailPersistido) UsuarioAtual.email = emailPersistido;
@@ -634,6 +670,14 @@ export function UserbarPopupUser({
         {/* Perfil */}
         <div className="mt-8 flex flex-col items-center">
           <UserInfo />
+          {emailPendente && (
+            <EmailPendenteAviso
+              key={`${emailPendente.emailPendente}-${mensagemEmail ?? ''}`}
+              pendente={emailPendente}
+              mensagemInicial={mensagemEmail}
+              onReenviado={setEmailPendente}
+            />
+          )}
         </div>
 
         {/* Menu */}

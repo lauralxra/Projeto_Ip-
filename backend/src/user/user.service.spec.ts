@@ -12,6 +12,10 @@ import { AuditService } from '../audit/audit.service';
 import { UserRepository } from './user.repository';
 import { UserService } from './user.service';
 import { NotificacaoService } from '../notificacao/notificacao.service';
+import {
+  EmailConfirmacaoService,
+  MENSAGEM_CONFIRMACAO_ENVIADA,
+} from './email-confirmacao.service';
 
 describe('UserService', () => {
   let service: UserService;
@@ -36,6 +40,7 @@ describe('UserService', () => {
     $transaction: jest.Mock;
   };
   let notificacao: { notificarSenhaAlterada: jest.Mock };
+  let emailConfirmacao: { solicitar: jest.Mock };
   const autor = { id: 'admin-uuid', ip: '203.0.113.7' };
   const NUCLEO_UUID = '1c8f2c0f-7b62-4f90-8b40-3d2e5f607b81';
   const dto = {
@@ -79,11 +84,21 @@ describe('UserService', () => {
     };
     audit = { registrarAcao: jest.fn().mockResolvedValue({}) };
     notificacao = { notificarSenhaAlterada: jest.fn().mockResolvedValue(true) };
+    emailConfirmacao = {
+      solicitar: jest.fn((_id: string, _nome: string, email: string) =>
+        Promise.resolve({
+          message: MENSAGEM_CONFIRMACAO_ENVIADA,
+          emailPendente: email,
+          expiraEm: new Date('2026-10-26T12:00:00.000Z'),
+        }),
+      ),
+    };
     service = new UserService(
       prisma as unknown as PrismaService,
       repository as unknown as UserRepository,
       audit as unknown as AuditService,
       notificacao as unknown as NotificacaoService,
+      emailConfirmacao as unknown as EmailConfirmacaoService,
     );
   });
 
@@ -283,22 +298,57 @@ describe('UserService', () => {
       createdAt,
     };
 
-    it('troca o e-mail com a senha atual correta', async () => {
+    it('não troca o e-mail direto: envia confirmação ao novo endereço (CT-005.01)', async () => {
       repository.findActiveWithPasswordById.mockResolvedValue({
         ...usuario,
         senhaHash: await bcrypt.hash('SenhaAtual123', 4),
       });
       repository.findActiveById.mockResolvedValue(usuario);
-      repository.findActiveByEmail.mockResolvedValue(null);
 
-      await service.atualizarPerfil(
+      const resultado = await service.atualizarPerfil(
         'usuario-uuid',
         { email: 'nova@exemplo.com', currentPassword: 'SenhaAtual123' },
         { id: 'usuario-uuid' },
       );
 
+      expect(emailConfirmacao.solicitar).toHaveBeenCalledWith(
+        'usuario-uuid',
+        'Maria',
+        'nova@exemplo.com',
+      );
+      expect(repository.updateDados).not.toHaveBeenCalled();
+      expect(resultado).toMatchObject({
+        email: 'maria@exemplo.com',
+        emailPendente: 'nova@exemplo.com',
+        message: 'Um e-mail de confirmação foi enviado para o novo endereço.',
+      });
+    });
+
+    it('troca o nome na hora e deixa o e-mail pendente de confirmação', async () => {
+      repository.findActiveWithPasswordById.mockResolvedValue({
+        ...usuario,
+        senhaHash: await bcrypt.hash('SenhaAtual123', 4),
+      });
+      repository.findActiveById
+        .mockResolvedValueOnce(usuario)
+        .mockResolvedValueOnce({ ...usuario, nome: 'Maria Souza' });
+
+      const resultado = await service.atualizarPerfil(
+        'usuario-uuid',
+        {
+          name: 'Maria Souza',
+          email: 'nova@exemplo.com',
+          currentPassword: 'SenhaAtual123',
+        },
+        { id: 'usuario-uuid' },
+      );
+
       expect(repository.updateDados).toHaveBeenCalledWith('usuario-uuid', {
-        email: 'nova@exemplo.com',
+        nome: 'Maria Souza',
+      });
+      expect(resultado).toMatchObject({
+        nome: 'Maria Souza',
+        emailPendente: 'nova@exemplo.com',
       });
     });
 
@@ -316,6 +366,7 @@ describe('UserService', () => {
         ),
       ).rejects.toBeInstanceOf(UnauthorizedException);
       expect(repository.updateDados).not.toHaveBeenCalled();
+      expect(emailConfirmacao.solicitar).not.toHaveBeenCalled();
     });
 
     it('troca só o nome sem pedir senha, sanitiza espaços e registra auditoria (UC04)', async () => {

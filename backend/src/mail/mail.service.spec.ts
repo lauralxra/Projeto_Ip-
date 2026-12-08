@@ -67,6 +67,29 @@ describe('MailService', () => {
     });
   });
 
+  describe('sendEmailConfirmation', () => {
+    it('envia o link de confirmação ao novo e-mail e escapa o nome (UC005)', async () => {
+      const service = configurar();
+
+      await service.sendEmailConfirmation({
+        email: 'nova@ipe.org.br',
+        nome: '<b>Maria</b>',
+        link: 'https://ipe.org.br/confirmar-email?token=abc',
+        validadeHoras: 24,
+      });
+
+      const [mensagem] = transport.sendMail.mock.calls[0] as [
+        { to: string; html: string; text: string },
+      ];
+      expect(mensagem.to).toBe('nova@ipe.org.br');
+      expect(mensagem.html).toContain(
+        'href="https://ipe.org.br/confirmar-email?token=abc"',
+      );
+      expect(mensagem.html).toContain('&lt;b&gt;Maria&lt;/b&gt;');
+      expect(mensagem.text).toContain('24 horas');
+    });
+  });
+
   describe('sendMail', () => {
     it('envia com o remetente configurado', async () => {
       const service = configurar();

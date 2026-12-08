@@ -21,6 +21,7 @@ import { ChangePasswordDto } from './dto/change-password.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { NotificacaoService } from '../notificacao/notificacao.service';
 import { validarNomeUsuarioOuFalhar } from '../common/validators/nome-usuario.validator';
+import { EmailConfirmacaoService } from './email-confirmacao.service';
 
 const EMAIL_EM_USO = 'Já existe um usuário cadastrado com este e-mail.';
 const PERFIS_COM_NUCLEO: Role[] = [Role.DIRETORES_NUCLEOS, Role.EQUIPE_GESTAO];
@@ -32,6 +33,7 @@ export class UserService {
     private readonly userRepository: UserRepository,
     private readonly audit: AuditService,
     private readonly notificacao: NotificacaoService,
+    private readonly emailConfirmacao: EmailConfirmacaoService,
   ) {}
 
   private async garantirNucleosAtivos(nucleoIds: string[]) {
@@ -245,22 +247,41 @@ export class UserService {
     return this.userRepository.findActiveById(id);
   }
 
-  // Edição do próprio perfil (qualquer perfil de acesso)
+  // Edição do próprio perfil (qualquer perfil de acesso). O nome muda na hora; o
+  // novo e-mail só vale depois de confirmado pelo link enviado a ele (UC005)
   async atualizarPerfil(id: string, dto: UpdateProfileDto, autor: AutorAcao) {
-    if (dto.email !== undefined) {
-      const usuario = await this.userRepository.findActiveWithPasswordById(id);
-      if (!usuario) {
-        throw new NotFoundException('Usuário não encontrado.');
-      }
-      if (
-        dto.email !== usuario.email &&
-        !(await bcrypt.compare(dto.currentPassword ?? '', usuario.senhaHash))
-      ) {
-        throw new UnauthorizedException('Senha atual incorreta.');
-      }
+    if (dto.email === undefined) {
+      return this.atualizarDados(id, { name: dto.name }, autor);
     }
 
-    return this.atualizarDados(id, { name: dto.name, email: dto.email }, autor);
+    const usuario = await this.userRepository.findActiveWithPasswordById(id);
+    if (!usuario) {
+      throw new NotFoundException('Usuário não encontrado.');
+    }
+    if (dto.email === usuario.email) {
+      return this.atualizarDados(id, { name: dto.name }, autor);
+    }
+    if (!(await bcrypt.compare(dto.currentPassword ?? '', usuario.senhaHash))) {
+      throw new UnauthorizedException('Senha atual incorreta.');
+    }
+
+    // Valida o nome antes de enviar o e-mail, para não deixar a troca pela metade
+    const nome =
+      dto.name === undefined
+        ? usuario.nome
+        : validarNomeUsuarioOuFalhar(dto.name);
+
+    const solicitacao = await this.emailConfirmacao.solicitar(
+      id,
+      nome,
+      dto.email,
+    );
+    const atualizado =
+      nome !== usuario.nome
+        ? await this.atualizarDados(id, { name: nome }, autor)
+        : await this.userRepository.findActiveById(id);
+
+    return { ...atualizado, ...solicitacao };
   }
 
   // Libera ou bloqueia o acesso de um usuário (RF17/RF18)

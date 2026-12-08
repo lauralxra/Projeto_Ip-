@@ -14,6 +14,14 @@ export interface EnviarEmail {
   text?: string;
 }
 
+export interface ConfirmacaoEmail {
+  // Novo endereço: o link é enviado para ele, comprovando que o usuário tem acesso
+  email: string;
+  nome: string;
+  link: string;
+  validadeHoras: number;
+}
+
 export interface AvisoSenhaAlterada {
   email: string;
   nome: string;
@@ -152,6 +160,40 @@ export class MailService implements OnModuleInit {
         `Seu código de verificação é: ${codigo}`,
         'O código é válido por 15 minutos e só pode ser usado uma vez.',
         'Se você não solicitou a recuperação, ignore este e-mail: sua senha continua a mesma.',
+        'Este é um e-mail automático, não responda.',
+      ].join('\n'),
+    });
+  }
+
+  // UC005: link de confirmação da troca de e-mail, enviado ao novo endereço.
+  // O link é montado pelo sistema, mas o nome vem do usuário e é escapado
+  async sendEmailConfirmation({
+    email,
+    nome,
+    link,
+    validadeHoras,
+  }: ConfirmacaoEmail): Promise<void> {
+    const nomeSeguro = escaparHtml(nome);
+    const linkSeguro = escaparHtml(link);
+
+    await this.sendMail({
+      to: email,
+      subject: 'Confirme seu novo e-mail - Plataforma IPÊ',
+      html: `
+        <p>Olá, ${nomeSeguro}.</p>
+        <p>Recebemos uma solicitação para alterar o e-mail da sua conta na Plataforma de Indicadores do IPÊ para este endereço.</p>
+        <p><a href="${linkSeguro}">Clique aqui para confirmar o novo e-mail</a></p>
+        <p>Se o botão não funcionar, copie e cole este endereço no navegador:<br>${linkSeguro}</p>
+        <p>O link é válido por <strong>${validadeHoras} horas</strong>. Até a confirmação, o login continua com o e-mail atual.</p>
+        <p>Se você não solicitou esta alteração, ignore este e-mail.</p>
+        <p>Este é um e-mail automático, não responda.</p>
+      `,
+      text: [
+        `Olá, ${nome}.`,
+        'Recebemos uma solicitação para alterar o e-mail da sua conta na Plataforma de Indicadores do IPÊ para este endereço.',
+        `Confirme o novo e-mail acessando: ${link}`,
+        `O link é válido por ${validadeHoras} horas. Até a confirmação, o login continua com o e-mail atual.`,
+        'Se você não solicitou esta alteração, ignore este e-mail.',
         'Este é um e-mail automático, não responda.',
       ].join('\n'),
     });
