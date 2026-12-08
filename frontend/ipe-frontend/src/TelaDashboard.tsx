@@ -368,6 +368,9 @@ export default function TelaDashboard() {
   const [periodoFiltro, setPeriodoFiltro] = useState('Todos os períodos');
   // CT-017.01: trimestre enviado à API, que compara com a meta do trimestre
   const [trimestreFiltro, setTrimestreFiltro] = useState('');
+  // CT-051.04: incrementa ao voltar para a aba para recarregar metas alteradas
+  // ou removidas em outra tela/aba
+  const [versaoDados, setVersaoDados] = useState(0);
   const [totalUsuarios, setTotalUsuarios] = useState(0);
   const [indicadores, setIndicadores] = useState<IndicadorDashboard[]>([]);
   const [carregando, setCarregando] = useState(true);
@@ -898,6 +901,8 @@ export default function TelaDashboard() {
               `${API_BASE_URL}/dashboard/indicators?ano=${ano}${parametroTrimestre}`,
               {
                 headers: { Authorization: `Bearer ${token}` },
+                // Sem cache HTTP: metas removidas/alteradas precisam aparecer
+                cache: 'no-store',
               },
             );
             if (!resp.ok) return null;
@@ -979,7 +984,20 @@ export default function TelaDashboard() {
     return () => {
       cancelado = true;
     };
-  }, [periodoFiltro, trimestreFiltro]);
+  }, [periodoFiltro, trimestreFiltro, versaoDados]);
+
+  // CT-051.04: ao voltar para a aba do Dashboard, recarrega os indicadores para
+  // refletir metas alteradas ou removidas na tela de Indicadores
+  useEffect(() => {
+    const recarregarAoVoltar = () => {
+      if (document.visibilityState === 'visible') {
+        setVersaoDados((v) => v + 1);
+      }
+    };
+    document.addEventListener('visibilitychange', recarregarAoVoltar);
+    return () =>
+      document.removeEventListener('visibilitychange', recarregarAoVoltar);
+  }, []);
 
   useEffect(() => {
     const carregarTotalUsuarios = async () => {
