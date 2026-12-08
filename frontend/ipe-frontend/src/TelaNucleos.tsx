@@ -144,11 +144,24 @@ export default function TelaNucleos() {
   const [filtroStatus, setFiltroStatus] = useState<
     'TODOS' | 'ATIVO' | 'INATIVO'
   >('TODOS');
-  const [mensagemFeedback, setMensagemFeedback] = useState<string | null>(null);
+  const [mensagemFeedback, setMensagemFeedback] = useState<{
+    tipo: 'sucesso' | 'erro';
+    texto: string;
+  } | null>(null);
 
   const exibirFeedback = (texto: string) => {
-    setMensagemFeedback(texto);
+    setMensagemFeedback({ tipo: 'sucesso', texto });
   };
+  const exibirErro = (texto: string) => {
+    setMensagemFeedback({ tipo: 'erro', texto });
+  };
+
+  // CT-024.01: o toast some sozinho, mas fica visível mesmo com a lista rolada
+  useEffect(() => {
+    if (!mensagemFeedback) return;
+    const timer = setTimeout(() => setMensagemFeedback(null), 6000);
+    return () => clearTimeout(timer);
+  }, [mensagemFeedback]);
 
   // GET /nucleos já respeita o perfil (ADM/EC veem todos; DN/EG, os vinculados)
   const carregarNucleos = async () => {
@@ -341,33 +354,50 @@ export default function TelaNucleos() {
     if (descricaoForm.trim() !== nucleoSelecionado.descricao)
       alteracoes.descricao = descricaoForm.trim();
 
+    const mudouDados = Object.keys(alteracoes).length > 0;
+    const vaiReativar = statusForm === 'ATIVO' && statusAtual !== 'ATIVO';
+    const vaiDesativar = statusForm !== 'ATIVO' && statusAtual === 'ATIVO';
+
+    if (!mudouDados && !arquivoImagem && !vaiReativar && !vaiDesativar) {
+      exibirErro('Nenhuma alteração foi feita no núcleo.');
+      return;
+    }
+
+    let dadosSalvos = false;
     try {
-      if (Object.keys(alteracoes).length > 0) {
+      if (mudouDados) {
         await apiFetch(`/nucleos/${nucleoSelecionado.id}`, {
           method: 'PATCH',
           body: JSON.stringify(alteracoes),
         });
+        dadosSalvos = true;
       }
       // A imagem tem endpoint próprio
       if (arquivoImagem) {
         await enviarImagem(nucleoSelecionado.id, arquivoImagem);
       }
-      if (statusForm === 'ATIVO' && statusAtual !== 'ATIVO') {
+      if (vaiReativar) {
         await apiFetch(`/nucleos/${nucleoSelecionado.id}/reativar`, {
           method: 'PATCH',
         });
         exibirFeedback('Núcleo reativado com sucesso.');
-      } else {
+      } else if (mudouDados || arquivoImagem) {
+        // CT-024.01 / CT-024.06: dados, imagem ou ambos
         exibirFeedback('Núcleo atualizado com sucesso.');
       }
       setModalEditarAberto(false);
-      if (statusForm !== 'ATIVO' && statusAtual === 'ATIVO') {
+      if (vaiDesativar) {
         // Segue o mesmo fluxo do menu: confirmação + alerta de pendências
         abrirDesativarModal(nucleoSelecionado);
       }
     } catch (erro) {
       // Ex.: 409 quando nome ou sigla já pertencem a outro núcleo
-      alert('Não foi possível salvar o núcleo: ' + mensagemDeErro(erro));
+      exibirErro(
+        dadosSalvos
+          ? 'Os dados do núcleo foram salvos, mas a imagem não pôde ser atualizada: ' +
+              mensagemDeErro(erro)
+          : 'Não foi possível salvar o núcleo: ' + mensagemDeErro(erro),
+      );
     } finally {
       await carregarNucleos();
     }
@@ -496,20 +526,28 @@ export default function TelaNucleos() {
           </div>
         </header>
 
-        {/* Feedback de ação (toast/banner no padrão IPÊ) */}
+        {/* Feedback de ação (toast no padrão IPÊ, fixo para ficar visível com a lista rolada) */}
         {mensagemFeedback && (
           <div
-            role="status"
-            className="mb-6 flex items-center justify-between gap-3 rounded-2xl bg-[#d5e4d1] px-5 py-3.5 text-sm font-medium text-[#24421e] shadow-xs"
+            role={mensagemFeedback.tipo === 'erro' ? 'alert' : 'status'}
+            className={`fixed bottom-5 right-5 left-5 sm:left-auto sm:max-w-md z-[60] flex items-center justify-between gap-3 rounded-2xl px-5 py-3.5 text-sm font-medium shadow-lg ${
+              mensagemFeedback.tipo === 'erro'
+                ? 'bg-rose-50 border border-rose-200 text-rose-700'
+                : 'bg-[#d5e4d1] text-[#24421e]'
+            }`}
           >
             <div className="flex items-center gap-2.5">
-              <CheckCircle2 size={18} className="shrink-0" />
-              <span>{mensagemFeedback}</span>
+              {mensagemFeedback.tipo === 'erro' ? (
+                <AlertTriangle size={18} className="shrink-0" />
+              ) : (
+                <CheckCircle2 size={18} className="shrink-0" />
+              )}
+              <span>{mensagemFeedback.texto}</span>
             </div>
             <button
               type="button"
               onClick={() => setMensagemFeedback(null)}
-              className="text-xs font-bold text-[#24421e]/70 hover:text-[#24421e] cursor-pointer px-1"
+              className="text-xs font-bold opacity-70 hover:opacity-100 cursor-pointer px-1"
               aria-label="Fechar aviso"
             >
               ✕
