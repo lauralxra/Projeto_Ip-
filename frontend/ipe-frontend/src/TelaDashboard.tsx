@@ -88,6 +88,11 @@ interface DashboardApiResponse {
 
 type AvisoDashboard = { tipo: 'erro' | 'aviso'; texto: string };
 
+// Anos oferecidos no filtro de período: o corrente e os dois anteriores
+const ANO_ATUAL = new Date().getFullYear();
+const ANOS_DISPONIVEIS = [ANO_ATUAL, ANO_ATUAL - 1, ANO_ATUAL - 2];
+const TRIMESTRES = ['Q1', 'Q2', 'Q3', 'Q4'];
+
 const MENSAGEM_SEM_DADOS =
   'Não existem dados disponíveis para os critérios selecionados.';
 
@@ -361,6 +366,8 @@ export default function TelaDashboard() {
     { id: string; nome: string; nucleoId?: string | null }[]
   >([]);
   const [periodoFiltro, setPeriodoFiltro] = useState('Todos os períodos');
+  // CT-017.01: trimestre enviado à API, que compara com a meta do trimestre
+  const [trimestreFiltro, setTrimestreFiltro] = useState('');
   const [totalUsuarios, setTotalUsuarios] = useState(0);
   const [indicadores, setIndicadores] = useState<IndicadorDashboard[]>([]);
   const [carregando, setCarregando] = useState(true);
@@ -524,6 +531,10 @@ export default function TelaDashboard() {
       },
       { Informacao: 'Núcleo selecionado', Valor: nucleoFiltro },
       { Informacao: 'Período selecionado', Valor: periodoFiltro },
+      {
+        Informacao: 'Trimestre selecionado',
+        Valor: trimestreFiltro || 'Todos',
+      },
       { Informacao: '', Valor: '' },
       { Informacao: 'INDICADORES GERAIS', Valor: '' },
       { Informacao: 'Total de usuários ativos', Valor: totalUsuarios },
@@ -865,28 +876,26 @@ export default function TelaDashboard() {
       setCarregando(true);
 
       try {
-        const anosParaBuscar: number[] = [];
-        if (periodoFiltro === 'Ano de 2026') {
-          anosParaBuscar.push(2026);
-        } else if (periodoFiltro === 'Ano de 2025') {
-          anosParaBuscar.push(2025);
-        } else if (periodoFiltro === 'Ano de 2024') {
-          anosParaBuscar.push(2024);
-        } else if (
-          periodoFiltro === 'Últimos 6 meses' ||
-          periodoFiltro === 'Últimos 12 meses'
-        ) {
-          const anoAtual = new Date().getFullYear();
-          anosParaBuscar.push(anoAtual, anoAtual - 1);
-        } else {
-          // 'Todos os períodos': carrega histórico consolidado de medições
-          anosParaBuscar.push(2024, 2025, 2026);
-        }
+        const anoAtual = new Date().getFullYear();
+        const anoSelecionado = periodoFiltro.startsWith('Ano de ')
+          ? Number(periodoFiltro.replace('Ano de ', ''))
+          : null;
+        const anosParaBuscar: number[] = anoSelecionado
+          ? [anoSelecionado]
+          : periodoFiltro === 'Últimos 6 meses' ||
+              periodoFiltro === 'Últimos 12 meses'
+            ? [anoAtual, anoAtual - 1]
+            : // 'Todos os períodos': carrega histórico consolidado de medições
+              ANOS_DISPONIVEIS;
+
+        const parametroTrimestre = trimestreFiltro
+          ? `&trimestre=${trimestreFiltro}`
+          : '';
 
         const respostas = await Promise.all(
           anosParaBuscar.map(async (ano) => {
             const resp = await fetch(
-              `${API_BASE_URL}/dashboard/indicators?ano=${ano}`,
+              `${API_BASE_URL}/dashboard/indicators?ano=${ano}${parametroTrimestre}`,
               {
                 headers: { Authorization: `Bearer ${token}` },
               },
@@ -970,7 +979,7 @@ export default function TelaDashboard() {
     return () => {
       cancelado = true;
     };
-  }, [periodoFiltro]);
+  }, [periodoFiltro, trimestreFiltro]);
 
   useEffect(() => {
     const carregarTotalUsuarios = async () => {
@@ -1172,6 +1181,8 @@ export default function TelaDashboard() {
                 </span>
                 <span className="text-[11px] bg-slate-100 text-slate-600 px-2.5 py-0.5 rounded-md font-medium">
                   Período: {periodoFiltro}
+                  {trimestreFiltro &&
+                    ` · ${trimestreFiltro.replace('Q', '')}º trimestre`}
                 </span>
               </div>
             </div>
@@ -1261,11 +1272,32 @@ export default function TelaDashboard() {
                   className="appearance-none bg-[#832b62] text-white text-xs font-medium px-3.5 py-2 sm:py-2.5 pr-7 rounded-lg cursor-pointer focus:outline-none max-w-[150px] truncate"
                 >
                   <option>Todos os períodos</option>
-                  <option>Ano de 2026</option>
-                  <option>Ano de 2025</option>
-                  <option>Ano de 2024</option>
+                  {ANOS_DISPONIVEIS.map((ano) => (
+                    <option key={ano}>Ano de {ano}</option>
+                  ))}
                   <option>Últimos 12 meses</option>
                   <option>Últimos 6 meses</option>
+                </select>
+                <ChevronDown
+                  size={13}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-white pointer-events-none"
+                />
+              </div>
+
+              {/* Filtro Trimestre (CT-017.01) */}
+              <div className="relative">
+                <select
+                  value={trimestreFiltro}
+                  onChange={(e) => setTrimestreFiltro(e.target.value)}
+                  aria-label="Filtrar por trimestre"
+                  className="appearance-none bg-[#832b62] text-white text-xs font-medium px-3.5 py-2 sm:py-2.5 pr-7 rounded-lg cursor-pointer focus:outline-none max-w-[150px] truncate"
+                >
+                  <option value="">Todos os trimestres</option>
+                  {TRIMESTRES.map((t) => (
+                    <option key={t} value={t}>
+                      {t.replace('Q', '')}º trimestre
+                    </option>
+                  ))}
                 </select>
                 <ChevronDown
                   size={13}
@@ -1512,6 +1544,7 @@ export default function TelaDashboard() {
               {(pesquisaTexto ||
                 nucleoFiltro !== 'Todos os Núcleos' ||
                 programaFiltro !== 'Todos os Programas' ||
+                trimestreFiltro ||
                 indicadorIdParam) && (
                 <button
                   type="button"
@@ -1519,6 +1552,7 @@ export default function TelaDashboard() {
                     setPesquisaTexto('');
                     setNucleoFiltro('Todos os Núcleos');
                     setProgramaFiltro('Todos os Programas');
+                    setTrimestreFiltro('');
                     if (indicadorIdParam) {
                       const params = new URLSearchParams(searchParams);
                       params.delete('indicadorId');
@@ -1549,7 +1583,8 @@ export default function TelaDashboard() {
               ...filtrarRegistrosPorPeriodo(indicador.registros ?? []),
             ]
               .sort((a, b) => {
-                const diferencaAno = (a.ano ?? 2026) - (b.ano ?? 2026);
+                const diferencaAno =
+                  (a.ano ?? ANO_ATUAL) - (b.ano ?? ANO_ATUAL);
 
                 if (diferencaAno !== 0) return diferencaAno;
 
