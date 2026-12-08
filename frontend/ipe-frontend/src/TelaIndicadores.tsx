@@ -626,6 +626,22 @@ function Lista({
   );
 }
 
+function marcarMedicaoEmAnalise(
+  indicador: Indicador,
+  registroId: string,
+): Indicador {
+  return {
+    ...indicador,
+    statusAprovacao:
+      indicador.registroId === registroId
+        ? 'ENVIADO_REVISAO'
+        : indicador.statusAprovacao,
+    registros: indicador.registros?.map((r) =>
+      r.id === registroId ? { ...r, statusAprovacao: 'ENVIADO_REVISAO' } : r,
+    ),
+  };
+}
+
 export default function TelaIndicadores() {
   const [indicadores, setIndicadores] = useState<Indicador[]>([]);
   const [nucleosDoBanco, setNucleosDoBanco] = useState<Nucleo[]>([]);
@@ -829,6 +845,25 @@ export default function TelaIndicadores() {
 
     carregarProgramas();
   }, []);
+
+  // CT-037.01: confirmação e resultado do envio para análise
+  const [envioAnalise, setEnvioAnalise] = useState<{
+    registroId: string;
+    indicadorId: string;
+    nome: string;
+    periodo: string;
+  } | null>(null);
+  const [enviandoAnalise, setEnviandoAnalise] = useState(false);
+  const [avisoAnalise, setAvisoAnalise] = useState<{
+    tipo: 'sucesso' | 'erro';
+    texto: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!avisoAnalise) return;
+    const timer = setTimeout(() => setAvisoAnalise(null), 6000);
+    return () => clearTimeout(timer);
+  }, [avisoAnalise]);
 
   const [indicSelecionado, setIndicSelecionado] = useState<Indicador | null>(
     null,
@@ -1365,81 +1400,18 @@ export default function TelaIndicadores() {
   };
 
   // UC037: Envia medição específica do histórico para análise da Administração
-  const enviarMedicaoHistoricoParaRevisao = async (
+  const enviarMedicaoHistoricoParaRevisao = (
     regId: string,
     ano: number,
     trimestre: string,
   ) => {
     if (!indicSelecionado) return;
-
-    const confirmou = window.confirm(
-      `Deseja enviar a medição de ${ano} (${trimestre}) do indicador "${indicSelecionado.nome}" para análise da Administração?`,
-    );
-    if (!confirmou) return;
-
-    try {
-      await apiFetch(`/registros/${regId}/enviar-revisao`, {
-        method: 'PATCH',
-      });
-
-      await carregarIndicadores(filtroStatus);
-
-      const token = localStorage.getItem('access_token');
-      if (token) {
-        const respAtualizada = await fetch(`${API_BASE_URL}/indicadores`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (respAtualizada.ok) {
-          const dadosNovos = await respAtualizada.json();
-          const atual = dadosNovos.find(
-            (i: any) => i.id === indicSelecionado.id,
-          );
-          if (atual) {
-            setIndicSelecionado((prev) =>
-              prev
-                ? {
-                    ...prev,
-                    valAtual:
-                      atual.registros?.[0]?.valorRealizado != null
-                        ? String(atual.registros[0].valorRealizado)
-                        : prev.valAtual,
-                    ano: atual.registros?.[0]?.ano ?? prev.ano,
-                    trimestre:
-                      atual.registros?.[0]?.trimestre ?? prev.trimestre,
-                    statusAprovacao:
-                      atual.registros?.[0]?.statusAprovacao ??
-                      prev.statusAprovacao,
-                    registros: (atual.registros ?? []).map((r: any) => ({
-                      id: r.id,
-                      ano: r.ano,
-                      trimestre: r.trimestre,
-                      valorRealizado:
-                        r.valorRealizado != null
-                          ? String(r.valorRealizado)
-                          : null,
-                      metaAplicada:
-                        r.metaAplicada != null ? String(r.metaAplicada) : null,
-                      statusAprovacao: r.statusAprovacao,
-                      status: r.status,
-                      justificativaDevolucao: r.justificativaDevolucao ?? null,
-                    })),
-                  }
-                : null,
-            );
-          }
-        }
-      }
-
-      alert(
-        `Medição de ${ano} (${trimestre}) enviada para análise com sucesso!`,
-      );
-    } catch (erro) {
-      console.error('Erro ao enviar medição para análise:', erro);
-      alert(
-        'Não foi possível enviar a medição para análise: ' +
-          mensagemDeErro(erro),
-      );
-    }
+    setEnvioAnalise({
+      registroId: regId,
+      indicadorId: indicSelecionado.id,
+      nome: indicSelecionado.nome,
+      periodo: `${trimestre}/${ano}`,
+    });
   };
 
   const [modalEditAberto, setEditAberto] = useState(false);
@@ -1831,29 +1803,54 @@ export default function TelaIndicadores() {
     }
   };
 
-  // UC037 -> UC038: envia medição preenchida ou corrigida para a fila "Em Análise"
-  const enviarParaRevisao = async (indicador: Indicador) => {
+  // UC037 -> UC038: envia medição preenchida ou corrigida para a fila "Em Análise".
+  // CT-037.01: abre o modal de confirmação; o envio só acontece ao confirmar
+  const enviarParaRevisao = (indicador: Indicador) => {
     if (!indicador.registroId) return;
-    if (
-      !window.confirm(
-        `Enviar a medição (${indicador.trimestre}/${indicador.ano}) de "${indicador.nome}" para análise da Administração?`,
-      )
-    ) {
-      return;
-    }
+    setEnvioAnalise({
+      registroId: indicador.registroId,
+      indicadorId: indicador.id,
+      nome: indicador.nome,
+      periodo: `${indicador.trimestre}/${indicador.ano}`,
+    });
+  };
 
+  const confirmarEnvioAnalise = async () => {
+    // Trava contra clique duplo: uma requisição por vez
+    if (!envioAnalise || enviandoAnalise) return;
+    const { registroId, indicadorId, periodo } = envioAnalise;
+
+    setEnviandoAnalise(true);
     try {
-      await apiFetch(`/registros/${indicador.registroId}/enviar-revisao`, {
+      await apiFetch(`/registros/${registroId}/enviar-revisao`, {
         method: 'PATCH',
       });
+
+      // Bloqueia a edição na hora, sem esperar a recarga da lista
+      const marcar = (indicador: Indicador) =>
+        marcarMedicaoEmAnalise(indicador, registroId);
+      setIndicadores((lista) =>
+        lista.map((i) => (i.id === indicadorId ? marcar(i) : i)),
+      );
+      setIndicSelecionado((atual) =>
+        atual?.id === indicadorId ? marcar(atual) : atual,
+      );
+      setEnvioAnalise(null);
+      setAvisoAnalise({
+        tipo: 'sucesso',
+        texto: `Medição de ${periodo} enviada para análise. A edição fica bloqueada até a revisão da Administração.`,
+      });
       await carregarIndicadores(filtroStatus);
-      alert('Indicador enviado para análise com sucesso!');
     } catch (erro) {
       console.error('Erro ao enviar para análise:', erro);
-      alert(
-        'Não foi possível enviar o indicador para análise: ' +
+      setAvisoAnalise({
+        tipo: 'erro',
+        texto:
+          'Não foi possível enviar a medição para análise: ' +
           mensagemDeErro(erro),
-      );
+      });
+    } finally {
+      setEnviandoAnalise(false);
     }
   };
 
@@ -2162,6 +2159,83 @@ export default function TelaIndicadores() {
           </div>
         </div>
       </main>
+
+      {/* CT-037.01: confirmação do envio para análise */}
+      {envioAnalise && (
+        <div
+          className="fixed inset-0 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4 z-[70]"
+          onClick={() => !enviandoAnalise && setEnvioAnalise(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="titulo-envio-analise"
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl p-8 max-w-md w-full shadow-2xl"
+          >
+            <div className="flex flex-col items-center text-center">
+              <div className="size-12 rounded-full bg-sky-50 flex items-center justify-center text-sky-700 mb-4">
+                <Send size={22} />
+              </div>
+              <h2
+                id="titulo-envio-analise"
+                className="text-2xl font-bold text-slate-900 mb-2"
+              >
+                Enviar para análise
+              </h2>
+              <p className="text-sm text-slate-700 mb-1">
+                Enviar a medição de <strong>{envioAnalise.periodo}</strong> do
+                indicador <strong>{envioAnalise.nome}</strong> para análise da
+                Administração?
+              </p>
+            </div>
+            <div className="bg-[#f2eff4] border border-[#832b62]/20 rounded-2xl p-4 text-xs text-[#3b142f] leading-relaxed my-5">
+              Após o envio, a medição fica <strong>Em Análise</strong> e não
+              poderá ser editada até a Administração aprovar ou devolver para
+              correção.
+            </div>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setEnvioAnalise(null)}
+                disabled={enviandoAnalise}
+                className="flex-1 py-2.5 rounded-full border border-slate-800 text-slate-800 font-medium text-xs hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => void confirmarEnvioAnalise()}
+                disabled={enviandoAnalise}
+                className="flex-1 py-2.5 rounded-full bg-[#3a182d] text-white font-medium text-xs hover:bg-[#2a1120] transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {enviandoAnalise ? 'Enviando...' : 'Enviar para análise'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {avisoAnalise && (
+        <div
+          role={avisoAnalise.tipo === 'erro' ? 'alert' : 'status'}
+          className={`fixed bottom-5 right-5 left-5 sm:left-auto sm:max-w-md z-[80] flex items-center justify-between gap-3 rounded-2xl px-5 py-3.5 text-sm font-medium shadow-lg ${
+            avisoAnalise.tipo === 'erro'
+              ? 'bg-rose-50 border border-rose-200 text-rose-700'
+              : 'bg-[#d5e4d1] text-[#24421e]'
+          }`}
+        >
+          <span>{avisoAnalise.texto}</span>
+          <button
+            type="button"
+            onClick={() => setAvisoAnalise(null)}
+            className="text-xs font-bold opacity-70 hover:opacity-100 cursor-pointer px-1"
+            aria-label="Fechar aviso"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {/* ==================== BARRA DO USUÁRIO ========================== */}
       <div
