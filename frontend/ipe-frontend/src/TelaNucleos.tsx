@@ -14,12 +14,13 @@ import {
   MoreVertical,
   Pencil,
   Plus,
+  Lock,
   RotateCcw,
   Search,
   Trash2,
 } from 'lucide-react';
 import { UsuarioAtual } from './dados/usuarios';
-import { apiFetch, mensagemDeErro } from './api/cliente';
+import { apiFetch, ErroApi, mensagemDeErro } from './api/cliente';
 import { nucleoDaApi, type NucleoApi } from './api/mapeadores';
 import { definirNucleosDoUsuario } from './api/usuarioAtual';
 
@@ -137,6 +138,9 @@ function MenuAcoesNucleo({
     </div>
   );
 }
+
+const MENSAGEM_SEM_PERMISSAO_EDICAO =
+  'Permissão negada: apenas o perfil Administrador pode editar núcleos.';
 
 export default function TelaNucleos() {
   const [nucleos, setNucleos] = useState<Nucleo[]>([]);
@@ -323,8 +327,9 @@ export default function TelaNucleos() {
   };
 
   const abrirEditarModal = (nucleo: Nucleo) => {
+    // CT-024.03: perfis sem ADM recebem a negação explícita em vez de nada acontecer
     if (UsuarioAtual.tipo !== 'ADM') {
-      alert('Você não possui permissão para editar núcleos.');
+      exibirErro(MENSAGEM_SEM_PERMISSAO_EDICAO);
       return;
     }
     setNucleoSelecionado(nucleo);
@@ -392,6 +397,10 @@ export default function TelaNucleos() {
       }
     } catch (erro) {
       // Ex.: 409 quando nome ou sigla já pertencem a outro núcleo
+      if (erro instanceof ErroApi && erro.status === 403) {
+        exibirErro(MENSAGEM_SEM_PERMISSAO_EDICAO);
+        return;
+      }
       exibirErro(
         dadosSalvos
           ? 'Os dados do núcleo foram salvos, mas a imagem não pôde ser atualizada: ' +
@@ -952,20 +961,33 @@ export default function TelaNucleos() {
               >
                 Fechar
               </button>
-              {UsuarioAtual.tipo === 'ADM' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const nucleo = nucleoVisualizado;
-                    fecharVisualizarModal();
-                    abrirEditarModal(nucleo);
-                  }}
-                  className="flex-1 py-2.5 rounded-full bg-[#3a182d] text-white font-medium text-xs hover:bg-[#2a1120] transition-colors cursor-pointer flex items-center justify-center gap-1.5"
-                >
+              {/* CT-024.03: o botão aparece para todos; sem ADM, a ação é negada com aviso */}
+              <button
+                type="button"
+                onClick={() => {
+                  const nucleo = nucleoVisualizado;
+                  fecharVisualizarModal();
+                  abrirEditarModal(nucleo);
+                }}
+                aria-disabled={UsuarioAtual.tipo !== 'ADM'}
+                title={
+                  UsuarioAtual.tipo === 'ADM'
+                    ? 'Editar núcleo'
+                    : 'Apenas o perfil Administrador pode editar núcleos'
+                }
+                className={`flex-1 py-2.5 rounded-full font-medium text-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5 ${
+                  UsuarioAtual.tipo === 'ADM'
+                    ? 'bg-[#3a182d] text-white hover:bg-[#2a1120]'
+                    : 'bg-slate-200 text-slate-500'
+                }`}
+              >
+                {UsuarioAtual.tipo === 'ADM' ? (
                   <Pencil size={14} />
-                  <span>Editar</span>
-                </button>
-              )}
+                ) : (
+                  <Lock size={14} />
+                )}
+                <span>Editar</span>
+              </button>
             </div>
           </div>
         </div>
