@@ -1,4 +1,4 @@
-import { TrimestreEnum } from '@prisma/client';
+import { StatusRegistro, TrimestreEnum } from '@prisma/client';
 import { DashboardRepository } from './dashboard.repository';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -38,7 +38,7 @@ describe('DashboardRepository', () => {
     expect(args.select.registros.orderBy).toEqual({ trimestre: 'asc' });
   });
 
-  it('busca somente a meta anual quando nenhum trimestre foi filtrado', async () => {
+  it('busca metas anuais e trimestrais vigentes quando nenhum trimestre foi filtrado (CT-051.04)', async () => {
     await repository.findIndicadores({
       where: { deletedAt: null },
       registros: { deletedAt: null, ano: 2026 },
@@ -52,7 +52,21 @@ describe('DashboardRepository', () => {
     expect(args.select.metas.where).toEqual({
       ano: 2026,
       deletedAt: null,
-      trimestre: null,
+      status: StatusRegistro.ATIVO,
+    });
+  });
+
+  it('busca só as metas do trimestre filtrado', async () => {
+    await consultar();
+
+    const [args] = prisma.indicador.findMany.mock.calls[0] as [
+      { select: { metas: { where: Record<string, unknown> } } },
+    ];
+    expect(args.select.metas.where).toEqual({
+      ano: 2026,
+      deletedAt: null,
+      status: StatusRegistro.ATIVO,
+      trimestre: TrimestreEnum.Q2,
     });
   });
 });

@@ -38,7 +38,10 @@ describe('DashboardService', () => {
     unidadeMedida: 'pessoas',
     escopo: EscopoIndicador.NUCLEO,
     nucleo: { id: 'nucleo-uuid', nome: 'Núcleo', sigla: 'NEA', corHex: null },
-    metas: [{ valorMeta: decimal(1200) }],
+    metas: [{ valorMeta: decimal(1200), trimestre: null }] as {
+      valorMeta: Prisma.Decimal;
+      trimestre: TrimestreEnum | null;
+    }[],
     registros: [
       registro(TrimestreEnum.Q1, 320),
       registro(TrimestreEnum.Q2, 630),
@@ -244,13 +247,13 @@ describe('DashboardService', () => {
           {
             trimestre: TrimestreEnum.Q1,
             valorRealizado: 320,
-            metaAplicada: 300,
+            metaAplicada: null,
             statusAprovacao: StatusAprovacao.APROVADO,
           },
           {
             trimestre: TrimestreEnum.Q2,
             valorRealizado: 630,
-            metaAplicada: 300,
+            metaAplicada: null,
             statusAprovacao: StatusAprovacao.APROVADO,
           },
         ],
@@ -282,7 +285,7 @@ describe('DashboardService', () => {
         {
           ...indicador,
           tipoDado: TipoDadoIndicador.PERCENTUAL,
-          metas: [{ valorMeta: decimal(80) }],
+          metas: [{ valorMeta: decimal(80), trimestre: null }],
           registros: [
             registro(TrimestreEnum.Q1, 60),
             registro(TrimestreEnum.Q2, 70),
@@ -300,6 +303,75 @@ describe('DashboardService', () => {
         realizado: 70,
         percentualAtingido: 87.5,
       });
+    });
+
+    it('sem meta anual consolida as metas trimestrais vigentes (CT-051.04)', async () => {
+      repository.findIndicadores.mockResolvedValue([
+        {
+          ...indicador,
+          metas: [
+            { valorMeta: decimal(500), trimestre: TrimestreEnum.Q2 },
+            { valorMeta: decimal(400), trimestre: TrimestreEnum.Q1 },
+            // meta antiga do Q1 (as metas chegam por createdAt desc)
+            { valorMeta: decimal(999), trimestre: TrimestreEnum.Q1 },
+          ],
+        },
+      ]);
+
+      const { indicadores } = await service.findIndicadores(
+        anual,
+        usuario(Role.ADMINISTRADOR),
+      );
+
+      expect(indicadores[0]).toMatchObject({
+        meta: 900,
+        realizado: 950,
+        percentualAtingido: 105.6,
+        registros: [
+          { trimestre: TrimestreEnum.Q1, metaAplicada: 400 },
+          { trimestre: TrimestreEnum.Q2, metaAplicada: 500 },
+        ],
+      });
+    });
+
+    it('com trimestre filtrado compara com a meta do trimestre', async () => {
+      repository.findIndicadores.mockResolvedValue([
+        {
+          ...indicador,
+          metas: [{ valorMeta: decimal(500), trimestre: TrimestreEnum.Q2 }],
+          registros: [registro(TrimestreEnum.Q2, 250)],
+        },
+      ]);
+
+      const { indicadores } = await service.findIndicadores(
+        { ano: 2026, trimestre: TrimestreEnum.Q2 },
+        usuario(Role.ADMINISTRADOR),
+      );
+
+      expect(indicadores[0]).toMatchObject({
+        meta: 500,
+        realizado: 250,
+        percentualAtingido: 50,
+      });
+    });
+
+    it('meta removida não aparece: sem metas vigentes o indicador fica "Sem meta" (CT-051.04)', async () => {
+      // A medição ainda guarda a cópia da meta (metaAplicada 300), mas não há meta vigente
+      repository.findIndicadores.mockResolvedValue([
+        { ...indicador, metas: [] },
+      ]);
+
+      const { indicadores } = await service.findIndicadores(
+        anual,
+        usuario(Role.ADMINISTRADOR),
+      );
+
+      expect(indicadores[0].meta).toBeNull();
+      expect(indicadores[0].percentualAtingido).toBeNull();
+      expect(indicadores[0].registros.map((r) => r.metaAplicada)).toEqual([
+        null,
+        null,
+      ]);
     });
 
     it('sem meta ou sem medições não calcula o percentual', async () => {

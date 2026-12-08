@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { Prisma, TrimestreEnum } from '@prisma/client';
+import { Prisma, StatusRegistro, TrimestreEnum } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 
 export interface FiltroIndicadores {
@@ -9,6 +9,13 @@ export interface FiltroIndicadores {
   // nulo = meta anual
   trimestreMeta: TrimestreEnum | null;
 }
+
+// Só metas vigentes: a remoção (exclusão lógica) precisa sumir do Dashboard (UC051)
+const metasVigentesDoAno = (ano: number): Prisma.MetaWhereInput => ({
+  ano,
+  deletedAt: null,
+  status: StatusRegistro.ATIVO,
+});
 
 @Injectable()
 export class DashboardRepository {
@@ -78,7 +85,9 @@ export class DashboardRepository {
     return (await Promise.all(verificacoes)).every(Boolean);
   }
 
-  // Uma única consulta traz indicadores, núcleo, meta do período e medições visíveis (RNF01)
+  // Uma única consulta traz indicadores, núcleo, metas do ano e medições visíveis (RNF01).
+  // Traz as metas anuais e trimestrais: o serviço escolhe a do período e, sem meta
+  // anual, consolida as trimestrais (CT-051.04). Com trimestre filtrado, só a dele.
   findIndicadores({ where, registros, ano, trimestreMeta }: FiltroIndicadores) {
     return this.prisma.indicador.findMany({
       where,
@@ -97,13 +106,11 @@ export class DashboardRepository {
         },
         metas: {
           where: {
-            ano,
-            deletedAt: null,
-            trimestre: trimestreMeta,
+            ...metasVigentesDoAno(ano),
+            ...(trimestreMeta && { trimestre: trimestreMeta }),
           },
-          select: { valorMeta: true },
+          select: { valorMeta: true, trimestre: true },
           orderBy: { createdAt: 'desc' },
-          take: 1,
         },
         registros: {
           where: registros,

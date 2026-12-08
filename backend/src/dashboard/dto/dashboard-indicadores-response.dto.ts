@@ -38,7 +38,11 @@ export class DashboardRegistroDto {
   @ApiProperty({ example: 320, nullable: true })
   valorRealizado!: number | null;
 
-  @ApiProperty({ example: 300, nullable: true })
+  @ApiProperty({
+    example: 300,
+    nullable: true,
+    description: 'Meta vigente do trimestre da medição (null = sem meta)',
+  })
   metaAplicada!: number | null;
 
   @ApiProperty({ enum: StatusAprovacao, example: StatusAprovacao.APROVADO })

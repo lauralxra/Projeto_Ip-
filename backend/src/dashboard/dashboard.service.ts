@@ -1,5 +1,11 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
-import { Prisma, Role, StatusAprovacao, StatusRegistro } from '@prisma/client';
+import {
+  Prisma,
+  Role,
+  StatusAprovacao,
+  StatusRegistro,
+  TrimestreEnum,
+} from '@prisma/client';
 import { AuthenticatedUser } from '../auth/interface/request.interface';
 import { calcularRealizado, percentualAtingido } from '../common/realizado';
 import { FilterDashboardDto } from './dto/filter-dashboard.dto';
@@ -120,15 +126,56 @@ export class DashboardService {
       ano,
       trimestre: trimestre ?? null,
       total: indicadores.length,
-      indicadores: indicadores.map(consolidar),
+      indicadores: indicadores.map((indicador) =>
+        consolidar(indicador, trimestre ?? null),
+      ),
     };
   }
 }
 
+type MetaDashboard = IndicadorDashboard['metas'][number];
+
+// Meta vigente de cada período (a mais recente, pois as metas vêm por createdAt desc);
+// a chave null é a meta anual
+function metasPorPeriodo(metas: MetaDashboard[]) {
+  const porPeriodo = new Map<TrimestreEnum | null, Prisma.Decimal>();
+  for (const meta of metas) {
+    if (!porPeriodo.has(meta.trimestre)) {
+      porPeriodo.set(meta.trimestre, meta.valorMeta);
+    }
+  }
+  return porPeriodo;
+}
+
+// Meta do período consultado. Com trimestre, a do trimestre. Sem trimestre, a anual;
+// se só houver metas trimestrais (as criadas na tela de Indicadores), consolida-as
+// com a mesma regra do realizado. Sem nenhuma meta vigente, null ("Sem meta").
+function metaDoPeriodo(
+  indicador: IndicadorDashboard,
+  porPeriodo: Map<TrimestreEnum | null, Prisma.Decimal>,
+  trimestre: TrimestreEnum | null,
+): number | null {
+  if (trimestre) return paraNumero(porPeriodo.get(trimestre) ?? null);
+
+  const anual = porPeriodo.get(null);
+  if (anual) return anual.toNumber();
+
+  const trimestrais = Object.values(TrimestreEnum)
+    .map((t) => porPeriodo.get(t) ?? null)
+    .filter((valor) => valor !== null);
+  return trimestrais.length > 0
+    ? calcularRealizado(indicador.tipoDado, trimestrais)
+    : null;
+}
+
 // Compara o realizado no período com a meta (anual ou do trimestre filtrado)
-function consolidar(indicador: IndicadorDashboard): DashboardIndicadorDto {
+function consolidar(
+  indicador: IndicadorDashboard,
+  trimestre: TrimestreEnum | null,
+): DashboardIndicadorDto {
   const { metas, registros, ...dados } = indicador;
-  const meta = paraNumero(metas[0]?.valorMeta ?? null);
+  const porPeriodo = metasPorPeriodo(metas);
+  const meta = metaDoPeriodo(indicador, porPeriodo, trimestre);
   const realizado = calcularRealizado(
     indicador.tipoDado,
     registros.map((registro) => registro.valorRealizado),
@@ -142,7 +189,9 @@ function consolidar(indicador: IndicadorDashboard): DashboardIndicadorDto {
     registros: registros.map((registro) => ({
       ...registro,
       valorRealizado: paraNumero(registro.valorRealizado),
-      metaAplicada: paraNumero(registro.metaAplicada),
+      // Meta vigente do trimestre: a cópia gravada na medição fica desatualizada
+      // quando a meta é alterada ou removida (CT-051.04)
+      metaAplicada: paraNumero(porPeriodo.get(registro.trimestre) ?? null),
     })),
   };
 }
