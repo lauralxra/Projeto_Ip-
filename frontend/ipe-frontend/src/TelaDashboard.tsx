@@ -83,6 +83,59 @@ type AvisoDashboard = { tipo: 'erro' | 'aviso'; texto: string };
 const MENSAGEM_SEM_DADOS =
   'Não existem dados disponíveis para os critérios selecionados.';
 
+// CT-019.04: limites de volume por exportação (evita travar o navegador e gerar
+// arquivos gigantes); acima deles o usuário precisa refinar os filtros
+const LIMITE_GRAFICOS_EXPORTACAO = 40;
+const LIMITE_REGISTROS_EXPORTACAO = 5000;
+
+const ignorarNaExportacao = (node: HTMLElement) =>
+  !(
+    node instanceof HTMLElement &&
+    (node.classList.contains('no-export') || node.id === 'menu-exportacao')
+  );
+
+// CT-019.05: uma captura vazia ou inválida vira erro, para nunca baixar arquivo
+// corrompido
+async function capturarPng(elemento: HTMLElement, backgroundColor: string) {
+  const dataUrl = await toPng(elemento, {
+    pixelRatio: 2,
+    backgroundColor,
+    filter: ignorarNaExportacao,
+    skipFonts: true,
+  });
+  const prefixo = 'data:image/png;base64,';
+  if (!dataUrl.startsWith(prefixo) || dataUrl.length <= prefixo.length + 64) {
+    throw new Error('A captura do gráfico gerou uma imagem vazia.');
+  }
+  return dataUrl;
+}
+
+function baixarArquivo(href: string, nome: string) {
+  const link = document.createElement('a');
+  link.href = href;
+  link.download = nome;
+  link.click();
+}
+
+// Salva o PDF só depois de confirmar que o arquivo gerado não está vazio
+function salvarPdf(pdf: jsPDF, nome: string) {
+  const arquivo = pdf.output('blob');
+  if (!arquivo || arquivo.size === 0) {
+    throw new Error('O PDF gerado está vazio.');
+  }
+  const url = URL.createObjectURL(arquivo);
+  baixarArquivo(url, nome);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+const nomeDeArquivo = (titulo: string) =>
+  titulo
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-|-$)/g, '') || 'grafico';
+
 function CardMetrica({
   TipoMetrica,
   valAtual,
@@ -191,6 +244,45 @@ function gerarTonsFatia(corBase: string): string[] {
   ];
 }
 
+// CT-019.02: exportação individual do card em PNG ou PDF
+function BotoesExportarCard({
+  cardId,
+  titulo,
+  exportando,
+  onExportar,
+}: {
+  cardId: string;
+  titulo: string;
+  exportando: string | null;
+  onExportar: (cardId: string, titulo: string, formato: 'png' | 'pdf') => void;
+}) {
+  const classe =
+    'flex items-center gap-1.5 text-xs text-[#832b62] hover:text-white bg-[#fcf2f7] hover:bg-[#832b62] border border-[#f5e1ed] hover:border-[#832b62] px-2.5 py-1 rounded-lg transition-colors cursor-pointer disabled:opacity-50';
+
+  return (
+    <div className="no-export flex items-center gap-1.5 shrink-0">
+      {(['png', 'pdf'] as const).map((formato) => {
+        const salvando = exportando === `${cardId}:${formato}`;
+        return (
+          <button
+            key={formato}
+            type="button"
+            disabled={exportando !== null}
+            onClick={() => onExportar(cardId, titulo, formato)}
+            className={classe}
+            title={`Baixar este gráfico em ${formato.toUpperCase()}`}
+          >
+            {formato === 'png' ? <Camera size={13} /> : <Download size={13} />}
+            <span className="font-medium">
+              {salvando ? 'Salvando...' : formato.toUpperCase()}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 export default function TelaDashboard() {
   const [searchParams, setSearchParams] = useSearchParams();
   const indicadorIdParam = searchParams.get('indicadorId');
@@ -236,6 +328,24 @@ export default function TelaDashboard() {
       })),
     );
 
+  const dentroDoLimiteDeRegistros = (quantidade: number) => {
+    if (quantidade <= LIMITE_REGISTROS_EXPORTACAO) return true;
+    setAviso({
+      tipo: 'aviso',
+      texto: `A exportação tem ${quantidade} registros e excede o limite de ${LIMITE_REGISTROS_EXPORTACAO}. Refine os filtros de núcleo, programa ou período.`,
+    });
+    return false;
+  };
+
+  const dentroDoLimiteDeGraficos = (quantidade: number) => {
+    if (quantidade <= LIMITE_GRAFICOS_EXPORTACAO) return true;
+    setAviso({
+      tipo: 'aviso',
+      texto: `A exportação tem ${quantidade} gráficos e excede o limite de ${LIMITE_GRAFICOS_EXPORTACAO}. Refine os filtros de núcleo, programa ou período.`,
+    });
+    return false;
+  };
+
   const exportarCSV = () => {
     const linhas = linhasExportacao();
 
@@ -244,6 +354,7 @@ export default function TelaDashboard() {
       setAviso({ tipo: 'aviso', texto: MENSAGEM_SEM_DADOS });
       return;
     }
+    if (!dentroDoLimiteDeRegistros(linhas.length)) return;
 
     const planilha = XLSX.utils.json_to_sheet(linhas);
     const conteudo = XLSX.utils.sheet_to_csv(planilha);
@@ -266,6 +377,7 @@ export default function TelaDashboard() {
       setAviso({ tipo: 'aviso', texto: MENSAGEM_SEM_DADOS });
       return;
     }
+    if (!dentroDoLimiteDeRegistros(dadosIndicadores.length)) return;
 
     const dadosProgramas = dadosProgramasPorNucleo.map((item) => ({
       Nucleo: item.nucleo,
@@ -333,14 +445,17 @@ export default function TelaDashboard() {
       setAviso({ tipo: 'aviso', texto: MENSAGEM_SEM_DADOS });
       return;
     }
+    if (!dentroDoLimiteDeGraficos(indicadoresFiltrados.length)) return;
 
     const dashboard = document.getElementById('dashboard-export');
     const headerEl = document.getElementById('dashboard-pdf-header');
 
     if (!dashboard || !headerEl) {
-      alert(
-        'Não foi possível localizar o conteúdo do dashboard para exportação.',
-      );
+      setAviso({
+        tipo: 'erro',
+        texto:
+          'Não foi possível localizar o conteúdo do dashboard para exportação.',
+      });
       return;
     }
 
@@ -355,17 +470,6 @@ export default function TelaDashboard() {
       dashboard.style.overflow = 'visible';
 
       await new Promise<void>((resolve) => setTimeout(resolve, 350));
-
-      const filterNoExport = (node: HTMLElement) => {
-        if (
-          node instanceof HTMLElement &&
-          (node.classList.contains('no-export') ||
-            node.id === 'menu-exportacao')
-        ) {
-          return false;
-        }
-        return true;
-      };
 
       const pdf = new jsPDF({
         orientation: 'landscape',
@@ -383,12 +487,7 @@ export default function TelaDashboard() {
       let currentY = margem;
 
       // 1. Captura e renderiza Cabeçalho e Métricas
-      const imagemHeader = await toPng(headerEl, {
-        pixelRatio: 2,
-        backgroundColor: '#f8fafc',
-        filter: filterNoExport,
-        skipFonts: true,
-      });
+      const imagemHeader = await capturarPng(headerEl, '#f8fafc');
 
       const propsHeader = pdf.getImageProperties(imagemHeader);
       const alturaHeader =
@@ -412,12 +511,7 @@ export default function TelaDashboard() {
 
       if (cards.length === 1) {
         const card = cards[0];
-        const img = await toPng(card, {
-          pixelRatio: 2,
-          backgroundColor: '#ffffff',
-          filter: filterNoExport,
-          skipFonts: true,
-        });
+        const img = await capturarPng(card, '#ffffff');
         const props = pdf.getImageProperties(img);
         const cardWidth = Math.min(larguraDisponivel, 180);
         const h = (props.height * cardWidth) / props.width;
@@ -437,24 +531,14 @@ export default function TelaDashboard() {
           const card1 = cards[i];
           const card2 = i + 1 < cards.length ? cards[i + 1] : null;
 
-          const img1 = await toPng(card1, {
-            pixelRatio: 2,
-            backgroundColor: '#ffffff',
-            filter: filterNoExport,
-            skipFonts: true,
-          });
+          const img1 = await capturarPng(card1, '#ffffff');
           const props1 = pdf.getImageProperties(img1);
           const h1 = (props1.height * colWidth) / props1.width;
 
           let img2: string | null = null;
           let h2 = 0;
           if (card2) {
-            img2 = await toPng(card2, {
-              pixelRatio: 2,
-              backgroundColor: '#ffffff',
-              filter: filterNoExport,
-              skipFonts: true,
-            });
+            img2 = await capturarPng(card2, '#ffffff');
             const props2 = pdf.getImageProperties(img2);
             h2 = (props2.height * colWidth) / props2.width;
           }
@@ -517,10 +601,13 @@ export default function TelaDashboard() {
         );
       }
 
-      pdf.save('dashboard-ipe.pdf');
+      salvarPdf(pdf, 'dashboard-ipe.pdf');
     } catch (erro) {
       console.error('Erro ao exportar PDF:', erro);
-      alert('Não foi possível gerar o PDF.');
+      setAviso({
+        tipo: 'erro',
+        texto: 'Não foi possível gerar o PDF. Nenhum arquivo foi baixado.',
+      });
     } finally {
       dashboard.style.height = alturaOriginal;
       dashboard.style.overflow = overflowOriginal;
@@ -533,10 +620,14 @@ export default function TelaDashboard() {
       setAviso({ tipo: 'aviso', texto: MENSAGEM_SEM_DADOS });
       return;
     }
+    if (!dentroDoLimiteDeGraficos(indicadoresFiltrados.length)) return;
 
     const dashboard = document.getElementById('dashboard-export');
     if (!dashboard) {
-      alert('Não foi possível localizar o dashboard.');
+      setAviso({
+        tipo: 'erro',
+        texto: 'Não foi possível localizar o dashboard.',
+      });
       return;
     }
 
@@ -552,29 +643,15 @@ export default function TelaDashboard() {
 
       await new Promise<void>((resolve) => setTimeout(resolve, 350));
 
-      const imagem = await toPng(dashboard, {
-        pixelRatio: 2,
-        backgroundColor: '#f8fafc',
-        skipFonts: true,
-        filter: (node) => {
-          if (
-            node instanceof HTMLElement &&
-            (node.classList.contains('no-export') ||
-              node.id === 'menu-exportacao')
-          ) {
-            return false;
-          }
-          return true;
-        },
-      });
-
-      const link = document.createElement('a');
-      link.download = 'dashboard-ipe.png';
-      link.href = imagem;
-      link.click();
+      const imagem = await capturarPng(dashboard, '#f8fafc');
+      baixarArquivo(imagem, 'dashboard-ipe.png');
     } catch (erro) {
       console.error('Erro ao exportar PNG do painel:', erro);
-      alert('Não foi possível gerar a imagem do dashboard.');
+      setAviso({
+        tipo: 'erro',
+        texto:
+          'Não foi possível gerar a imagem do dashboard. Nenhum arquivo foi baixado.',
+      });
     } finally {
       dashboard.style.height = alturaOriginal;
       dashboard.style.overflow = overflowOriginal;
@@ -582,46 +659,59 @@ export default function TelaDashboard() {
     }
   };
 
-  const exportarCardPNG = async (cardId: string, titulo: string) => {
+  // CT-019.02: exportação individual de cada card de gráfico (PNG ou PDF). Os
+  // dados do card já vêm do backend no escopo do usuário logado.
+  const exportarCard = async (
+    cardId: string,
+    titulo: string,
+    formato: 'png' | 'pdf',
+  ) => {
     const card = document.getElementById(cardId);
     if (!card) {
-      alert('Não foi possível localizar o gráfico para exportação.');
+      setAviso({
+        tipo: 'erro',
+        texto: 'Não foi possível localizar o gráfico para exportação.',
+      });
       return;
     }
 
-    setExportando(cardId);
+    setExportando(`${cardId}:${formato}`);
 
     try {
-      const dataUrl = await toPng(card, {
-        pixelRatio: 2,
-        backgroundColor: '#ffffff',
-        skipFonts: true,
-        filter: (node) => {
-          if (
-            node instanceof HTMLElement &&
-            (node.classList.contains('no-export') ||
-              node.id === 'menu-exportacao')
-          ) {
-            return false;
-          }
-          return true;
-        },
+      const dataUrl = await capturarPng(card, '#ffffff');
+      const nome = `indicador-${nomeDeArquivo(titulo)}`;
+
+      if (formato === 'png') {
+        baixarArquivo(dataUrl, `${nome}.png`);
+        return;
+      }
+
+      const pdf = new jsPDF({
+        orientation: 'landscape',
+        unit: 'mm',
+        format: 'a4',
       });
-
-      const nomeLimpo = titulo
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/(^-|-$)/g, '');
-
-      const link = document.createElement('a');
-      link.download = `indicador-${nomeLimpo || 'grafico'}.png`;
-      link.href = dataUrl;
-      link.click();
+      const margem = 12;
+      const largura = pdf.internal.pageSize.getWidth() - margem * 2;
+      const alturaMaxima = pdf.internal.pageSize.getHeight() - margem * 2;
+      const props = pdf.getImageProperties(dataUrl);
+      let w = largura;
+      let h = (props.height * w) / props.width;
+      if (h > alturaMaxima) {
+        h = alturaMaxima;
+        w = (props.width * h) / props.height;
+      }
+      pdf.addImage(dataUrl, 'PNG', margem + (largura - w) / 2, margem, w, h);
+      salvarPdf(pdf, `${nome}.pdf`);
     } catch (erro) {
-      console.error('Erro ao exportar imagem PNG:', erro);
-      alert('Não foi possível gerar a imagem PNG do gráfico.');
+      console.error(
+        `Erro ao exportar ${formato.toUpperCase()} do gráfico:`,
+        erro,
+      );
+      setAviso({
+        tipo: 'erro',
+        texto: `Não foi possível gerar o ${formato.toUpperCase()} do gráfico. Nenhum arquivo foi baixado.`,
+      });
     } finally {
       setExportando(null);
     }
@@ -1357,26 +1447,12 @@ export default function TelaDashboard() {
                   <h3 className="text-sm sm:text-base font-bold text-slate-800 break-words flex-1">
                     {indicador.nome}
                   </h3>
-                  <button
-                    type="button"
-                    disabled={exportando === `card-grafico-${indicador.id}`}
-                    onClick={() =>
-                      exportarCardPNG(
-                        `card-grafico-${indicador.id}`,
-                        indicador.nome,
-                      )
-                    }
-                    className="no-export flex items-center gap-1.5 text-xs text-[#832b62] hover:text-white bg-[#fcf2f7] hover:bg-[#832b62] border border-[#f5e1ed] hover:border-[#832b62] px-2.5 py-1 rounded-lg transition-colors cursor-pointer shrink-0 disabled:opacity-50"
-                    title="Baixar imagem deste gráfico em PNG (com informações do indicador)"
-                  >
-                    <Camera size={13} />
-                    <span className="font-medium hidden sm:inline">
-                      {exportando === `card-grafico-${indicador.id}`
-                        ? 'Salvando...'
-                        : 'Salvar PNG'}
-                    </span>
-                    <span className="font-medium sm:hidden">PNG</span>
-                  </button>
+                  <BotoesExportarCard
+                    cardId={`card-grafico-${indicador.id}`}
+                    titulo={indicador.nome}
+                    exportando={exportando}
+                    onExportar={exportarCard}
+                  />
                 </div>
                 <div className="mb-2 text-[11px] text-slate-500 space-y-0.5">
                   <div>
@@ -1676,26 +1752,12 @@ export default function TelaDashboard() {
                       Quantidade de programas ativos por núcleo
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    disabled={exportando === 'card-grafico-programas'}
-                    onClick={() =>
-                      exportarCardPNG(
-                        'card-grafico-programas',
-                        'programas_por_nucleo',
-                      )
-                    }
-                    className="no-export flex items-center gap-1.5 text-xs text-[#832b62] hover:text-white bg-[#fcf2f7] hover:bg-[#832b62] border border-[#f5e1ed] hover:border-[#832b62] px-2.5 py-1 rounded-lg transition-colors cursor-pointer shrink-0 disabled:opacity-50"
-                    title="Baixar imagem deste gráfico em PNG"
-                  >
-                    <Camera size={13} />
-                    <span className="font-medium hidden sm:inline">
-                      {exportando === 'card-grafico-programas'
-                        ? 'Salvando...'
-                        : 'Salvar PNG'}
-                    </span>
-                    <span className="font-medium sm:hidden">PNG</span>
-                  </button>
+                  <BotoesExportarCard
+                    cardId="card-grafico-programas"
+                    titulo="programas-por-nucleo"
+                    exportando={exportando}
+                    onExportar={exportarCard}
+                  />
                 </div>
 
                 {/* Seletor de Cores do Card de Programas */}
