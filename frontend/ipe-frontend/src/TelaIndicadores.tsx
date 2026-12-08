@@ -626,6 +626,26 @@ function Lista({
   );
 }
 
+// Medições enviadas para análise ou homologadas não podem mais ser editadas pelo
+// núcleo (o backend também recusa); só a Administração altera
+const STATUS_BLOQUEADOS_NUCLEO = ['ENVIADO_REVISAO', 'APROVADO', 'PUBLICADO'];
+
+function medicaoBloqueadaParaUsuario(
+  indicador: Indicador | null,
+  ano: number,
+  trimestre: string,
+) {
+  if (!indicador || UsuarioAtual.tipo === 'ADM') return null;
+  const registro = indicador.registros?.find(
+    (r) => r.ano === ano && r.trimestre === trimestre,
+  );
+  if (!registro?.statusAprovacao) return null;
+  if (!STATUS_BLOQUEADOS_NUCLEO.includes(registro.statusAprovacao)) return null;
+  return registro.statusAprovacao === 'ENVIADO_REVISAO'
+    ? `A medição de ${trimestre}/${ano} está Em Análise e não pode ser editada até a revisão da Administração.`
+    : `A medição de ${trimestre}/${ano} já foi aprovada e não pode ser editada.`;
+}
+
 function marcarMedicaoEmAnalise(
   indicador: Indicador,
   registroId: string,
@@ -1181,6 +1201,17 @@ export default function TelaIndicadores() {
 
     if (!indicSelecionado) return;
 
+    // CT-037.01: medição Em Análise não pode ser editada pelo núcleo
+    const bloqueio = medicaoBloqueadaParaUsuario(
+      indicSelecionado,
+      Number(formAno),
+      formTrimestre,
+    );
+    if (bloqueio) {
+      alert(bloqueio);
+      return;
+    }
+
     const token = localStorage.getItem('access_token');
 
     if (!token) {
@@ -1248,6 +1279,16 @@ export default function TelaIndicadores() {
     const valor = Number(historicoValor);
     if (!Number.isFinite(valor) || valor < 0) {
       alert('Informe um valor realizado válido.');
+      return;
+    }
+
+    const bloqueio = medicaoBloqueadaParaUsuario(
+      indicSelecionado,
+      Number(historicoAno),
+      historicoTrimestre,
+    );
+    if (bloqueio) {
+      alert(bloqueio);
       return;
     }
 
