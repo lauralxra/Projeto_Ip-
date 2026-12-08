@@ -15,7 +15,8 @@ import { UpdateProgramaDto } from './dto/update-programa.dto';
 import { FilterProgramaDto } from './dto/filter-programa.dto';
 
 // Mesmo critério dos núcleos (RN02): Administrador e Comunicação veem todos os programas;
-// Diretor de Núcleo e Equipe de Gestão, os dos seus núcleos e os institucionais (sem núcleo)
+// Diretor de Núcleo vê só os dos seus núcleos (como no Dashboard); Equipe de Gestão vê
+// os dos seus núcleos e os institucionais (sem núcleo)
 const PERFIS_ACESSO_GLOBAL: Role[] = [
   Role.ADMINISTRADOR,
   Role.EQUIPE_COMUNICACAO,
@@ -52,6 +53,9 @@ const SELECT_PROGRAMA = {
   createdAt: true,
   updatedAt: true,
 } satisfies Prisma.ProgramaSelect;
+
+// Quantidade de eventos de auditoria exibidos nos detalhes do programa
+const LIMITE_HISTORICO = 20;
 
 // Data só com dia (coluna DATE): AAAA-MM-DD <-> Date em UTC
 const paraData = (texto: string) => new Date(`${texto}T00:00:00.000Z`);
@@ -196,6 +200,17 @@ export class ProgramaService {
           select: { id: true, nome: true, status: true },
           orderBy: { nome: 'asc' },
         },
+        // UC029: indicadores vinculados exibidos nos detalhes do programa
+        indicadores: {
+          where: { deletedAt: null, status: StatusRegistro.ATIVO },
+          select: {
+            id: true,
+            nome: true,
+            codigo: true,
+            unidadeMedida: true,
+          },
+          orderBy: { nome: 'asc' },
+        },
       },
     });
 
@@ -203,7 +218,22 @@ export class ProgramaService {
       throw new NotFoundException('Programa não encontrado.');
     }
 
-    return programa;
+    // UC029: histórico de alterações do programa (trilha de auditoria)
+    const historico = await this.prisma.auditLog.findMany({
+      where: { entidade: 'Programa', entidadeId: id },
+      select: {
+        id: true,
+        acao: true,
+        dadosAntigos: true,
+        dadosNovos: true,
+        createdAt: true,
+        user: { select: { id: true, nome: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: LIMITE_HISTORICO,
+    });
+
+    return { ...programa, historico };
   }
 
   async update(id: string, dto: UpdateProgramaDto, autor: AutorAcao) {
@@ -405,11 +435,16 @@ export class ProgramaService {
   ): Prisma.ProgramaWhereInput {
     if (PERFIS_ACESSO_GLOBAL.includes(usuario.role)) return {};
 
+    const dosSeusNucleos: Prisma.ProgramaWhereInput = {
+      nucleo: { users: { some: { userId: usuario.id } } },
+    };
+
+    // CT-029: Diretor de Núcleo não enxerga programas institucionais nem de
+    // outros núcleos
+    if (usuario.role === Role.DIRETORES_NUCLEOS) return dosSeusNucleos;
+
     return {
-      OR: [
-        { nucleoId: null },
-        { nucleo: { users: { some: { userId: usuario.id } } } },
-      ],
+      OR: [{ nucleoId: null }, dosSeusNucleos],
     };
   }
 

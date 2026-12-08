@@ -15,6 +15,7 @@ const OUTRO_NUCLEO = '8d3b2e4a-3f5c-4e7d-a01b-2c3d4e5f6071';
 const autor = { id: 'admin-uuid', ip: '203.0.113.7' };
 const admin = { id: 'admin-uuid', role: Role.ADMINISTRADOR };
 const diretor = { id: 'diretor-uuid', role: Role.DIRETORES_NUCLEOS };
+const gestao = { id: 'gestao-uuid', role: Role.EQUIPE_GESTAO };
 
 const programaAtual = {
   id: PROGRAMA_ID,
@@ -55,6 +56,7 @@ describe('ProgramaService', () => {
     indicador: { updateMany: jest.Mock };
     programaParticipante: { deleteMany: jest.Mock; createMany: jest.Mock };
     user: { count: jest.Mock; findFirst: jest.Mock };
+    auditLog: { findMany: jest.Mock };
     $transaction: jest.Mock;
   };
   let audit: { registrarAcao: jest.Mock };
@@ -93,6 +95,7 @@ describe('ProgramaService', () => {
           nucleos: [{ nucleoId: NUCLEO_ID }],
         }),
       },
+      auditLog: { findMany: jest.fn().mockResolvedValue([]) },
       $transaction: jest.fn(),
     };
     // Transação interativa: o callback recebe o próprio mock como cliente
@@ -299,13 +302,23 @@ describe('ProgramaService', () => {
       });
     });
 
-    it('diretor só vê programas dos seus núcleos e os institucionais', async () => {
+    it('diretor só vê programas dos seus núcleos, sem os institucionais (CT-029)', async () => {
       await service.findAll({}, diretor);
+
+      const where = argumento(prisma.programa.findMany).where;
+      expect(where).toMatchObject({
+        nucleo: { users: { some: { userId: diretor.id } } },
+      });
+      expect(where).not.toHaveProperty('OR');
+    });
+
+    it('equipe de gestão vê programas dos seus núcleos e os institucionais', async () => {
+      await service.findAll({}, gestao);
 
       expect(argumento(prisma.programa.findMany).where).toMatchObject({
         OR: [
           { nucleoId: null },
-          { nucleo: { users: { some: { userId: diretor.id } } } },
+          { nucleo: { users: { some: { userId: gestao.id } } } },
         ],
       });
     });
@@ -353,6 +366,38 @@ describe('ProgramaService', () => {
         id: PROGRAMA_ID,
         deletedAt: null,
         status: StatusRegistro.ATIVO,
+        nucleo: { users: { some: { userId: diretor.id } } },
+      });
+      expect(prisma.auditLog.findMany).not.toHaveBeenCalled();
+    });
+
+    it('devolve indicadores vinculados e histórico de alterações (UC029)', async () => {
+      const historico = [
+        {
+          id: 'log-1',
+          acao: AcaoAuditoria.ATUALIZAR,
+          dadosAntigos: { nome: 'Antigo' },
+          dadosNovos: { nome: 'Novo' },
+          createdAt: new Date('2026-01-10T12:00:00Z'),
+          user: { id: 'admin-uuid', nome: 'Admin' },
+        },
+      ];
+      prisma.programa.findFirst.mockResolvedValue({
+        id: PROGRAMA_ID,
+        nome: 'Programa',
+        indicadores: [],
+      });
+      prisma.auditLog.findMany.mockResolvedValue(historico);
+
+      const resultado = await service.findOne(PROGRAMA_ID, admin);
+
+      expect(resultado).toMatchObject({ indicadores: [], historico });
+      expect(argumento(prisma.programa.findFirst).select).toHaveProperty(
+        'indicadores',
+      );
+      expect(argumento(prisma.auditLog.findMany).where).toEqual({
+        entidade: 'Programa',
+        entidadeId: PROGRAMA_ID,
       });
     });
   });
