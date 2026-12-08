@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import TelaLogin from './TelaLogin';
 import TelaRecuperarSenha from './TelaRecuperarSenha';
 import TelaRedefinirSenha from './TelaRedefinirSenha';
+import TelaConfirmarEmail from './TelaConfirmarEmail';
 import TelaDashboard from './TelaDashboard';
 import TelaNucleos from './TelaNucleos';
 import TelaIndicadores from './TelaIndicadores';
@@ -38,6 +39,7 @@ export default function App() {
 
         <Route path="/recuperar-senha" element={<TelaRecuperarSenha />} />
         <Route path="/redefinir-senha" element={<TelaRedefinirSenha />} />
+        <Route path="/confirmar-email" element={<TelaConfirmarEmail />} />
 
         {/* Rotas internas: exigem sessão válida (sem token, volta ao login) */}
         <Route element={<RotaProtegida />}>
