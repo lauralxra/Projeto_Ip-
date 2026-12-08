@@ -50,209 +50,20 @@ describe('ImportacaoService', () => {
     ).rejects.toThrow('Cabeçalho obrigatório: deve conter nucleo e programa');
   });
 
-  it('deve usar unidade como padrão quando o CSV não informa unidade de medida', async () => {
+  const mockContextoValido = () => {
     prisma.user.findFirst.mockResolvedValue({
       id: 'user-1',
       perfil: Role.ADMINISTRADOR,
       nucleos: [],
     });
-
     prisma.importacao.create.mockResolvedValue({ id: 'importacao-1' });
-    prisma.importacao.update.mockResolvedValue({
-      id: 'importacao-1',
-      status: StatusImportacao.CONCLUIDA,
-    });
-
-    prisma.nucleo.findFirst.mockResolvedValue({
-      id: 'nucleo-001',
-      nome: 'Núcleo Teste',
-      status: 'ATIVO',
-      deletedAt: null,
-    });
-    prisma.programa.findFirst.mockResolvedValue({
-      id: 'programa-001',
-      nome: 'Programa Teste',
-      nucleoId: 'nucleo-001',
-      status: 'ATIVO',
-      deletedAt: null,
-    });
-    prisma.indicador.findFirst.mockResolvedValue(null);
-    prisma.indicador.create.mockResolvedValue({
-      id: 'indicador-321',
-      nome: 'Indicador sem unidade',
-      status: 'ATIVO',
-      deletedAt: null,
-      nucleoId: 'nucleo-001',
-      programaId: 'programa-001',
-    });
-    prisma.indicadorRegistro.findFirst.mockResolvedValue(null);
-    prisma.indicadorRegistro.create.mockResolvedValue({ id: 'registro-1' });
-
-    await service.importarCsv(
-      'indicadores.csv',
-      'nomeIndicador,nucleo,programa,ano,trimestre,valorRealizado\nIndicador sem unidade,Núcleo Teste,Programa Teste,2025,Q1,42.5',
-      'user-1',
-      Role.ADMINISTRADOR,
+    prisma.importacao.update.mockImplementation(({ data }) =>
+      Promise.resolve({ id: 'importacao-1', ...data }),
     );
-
-    expect(prisma.indicador.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          unidadeMedida: 'unidade',
-        }),
-      }),
-    );
-  });
-
-  it('deve criar um indicador automaticamente quando o CSV não envia indicadorId', async () => {
-    prisma.user.findFirst.mockResolvedValue({
-      id: 'user-1',
-      perfil: Role.ADMINISTRADOR,
-      nucleos: [],
-    });
-
-    prisma.importacao.create.mockResolvedValue({ id: 'importacao-1' });
-    prisma.importacao.update.mockResolvedValue({
-      id: 'importacao-1',
-      status: StatusImportacao.CONCLUIDA,
-    });
-
-    prisma.nucleo.findFirst.mockResolvedValue({
-      id: 'nucleo-123',
-      nome: 'Núcleo Teste',
-      status: 'ATIVO',
-      deletedAt: null,
-    });
-    prisma.programa.findFirst.mockResolvedValue({
-      id: 'programa-123',
-      nome: 'Programa Teste',
-      nucleoId: 'nucleo-123',
-      status: 'ATIVO',
-      deletedAt: null,
-    });
-    prisma.indicador.findFirst.mockResolvedValue(null);
-    prisma.indicador.create.mockResolvedValue({
-      id: 'indicador-123',
-      nome: 'Indicador de Teste',
-      status: 'ATIVO',
-      deletedAt: null,
-      nucleoId: 'nucleo-123',
-      programaId: 'programa-123',
-    });
-    prisma.indicadorRegistro.findFirst.mockResolvedValue(null);
-    prisma.indicadorRegistro.create.mockResolvedValue({ id: 'registro-1' });
-
-    const resultado = await service.importarCsv(
-      'indicadores.csv',
-      'nomeIndicador,nucleo,programa,ano,trimestre,valorRealizado\nIndicador de Teste,Núcleo Teste,Programa Teste,2025,Q1,42.5',
-      'user-1',
-      Role.ADMINISTRADOR,
-    );
-
-    expect(prisma.indicador.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          nome: 'Indicador de Teste',
-          escopo: 'NUCLEO',
-          nucleoId: 'nucleo-123',
-          programaId: 'programa-123',
-          unidadeMedida: 'unidade',
-        }),
-      }),
-    );
-
-    expect(prisma.indicadorRegistro.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          indicadorId: 'indicador-123',
-          ano: 2025,
-          trimestre: 'Q1',
-          valorRealizado: 42.5,
-        }),
-      }),
-    );
-
-    expect(resultado.status).toBe(StatusImportacao.CONCLUIDA);
-  });
-
-  it('deve criar indicador vinculado a núcleo e programa quando esses campos vierem em texto no CSV', async () => {
-    prisma.user.findFirst.mockResolvedValue({
-      id: 'user-1',
-      perfil: Role.ADMINISTRADOR,
-      nucleos: [],
-    });
-
-    prisma.importacao.create.mockResolvedValue({ id: 'importacao-1' });
-    prisma.importacao.update.mockResolvedValue({
-      id: 'importacao-1',
-      status: StatusImportacao.CONCLUIDA,
-    });
-
-    prisma.nucleo.findFirst.mockResolvedValue({
-      id: 'nucleo-555',
-      nome: 'Núcleo de Educação',
-      sigla: 'NE',
-      status: 'ATIVO',
-      deletedAt: null,
-    });
-    prisma.programa.findFirst.mockResolvedValue({
-      id: 'programa-999',
-      nome: 'Programa de Alfabetização',
-      nucleoId: 'nucleo-555',
-      status: 'ATIVO',
-      deletedAt: null,
-    });
-    prisma.indicador.findFirst.mockResolvedValue(null);
-    prisma.indicador.create.mockResolvedValue({
-      id: 'indicador-456',
-      nome: 'Indicador do Núcleo',
-      status: 'ATIVO',
-      deletedAt: null,
-      nucleoId: 'nucleo-555',
-      programaId: 'programa-999',
-    });
-    prisma.indicadorRegistro.findFirst.mockResolvedValue(null);
-    prisma.indicadorRegistro.create.mockResolvedValue({ id: 'registro-1' });
-
-    const resultado = await service.importarCsv(
-      'indicadores.csv',
-      'nucleo,programa,nomeIndicador,ano,trimestre,valorRealizado\nNúcleo de Educação,Programa de Alfabetização,Indicador do Núcleo,2025,Q1,42.5',
-      'user-1',
-      Role.ADMINISTRADOR,
-    );
-
-    expect(prisma.nucleo.findFirst).toHaveBeenCalled();
-    expect(prisma.programa.findFirst).toHaveBeenCalled();
-    expect(prisma.indicador.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          nome: 'Indicador do Núcleo',
-          nucleoId: 'nucleo-555',
-          programaId: 'programa-999',
-          escopo: 'NUCLEO',
-        }),
-      }),
-    );
-
-    expect(resultado.status).toBe(StatusImportacao.CONCLUIDA);
-  });
-
-  it('deve reaproveitar o mesmo indicador para múltiplos trimestres sem duplicar no banco', async () => {
-    prisma.user.findFirst.mockResolvedValue({
-      id: 'user-1',
-      perfil: Role.ADMINISTRADOR,
-      nucleos: [],
-    });
-
-    prisma.importacao.create.mockResolvedValue({ id: 'importacao-1' });
-    prisma.importacao.update.mockResolvedValue({
-      id: 'importacao-1',
-      status: StatusImportacao.CONCLUIDA,
-    });
-
     prisma.nucleo.findFirst.mockResolvedValue({
       id: 'nucleo-1',
       nome: 'NEI',
+      sigla: 'NEI',
       status: 'ATIVO',
       deletedAt: null,
     });
@@ -263,67 +74,175 @@ describe('ImportacaoService', () => {
       status: 'ATIVO',
       deletedAt: null,
     });
-    prisma.indicador.findFirst.mockResolvedValue(null);
-    prisma.indicador.create.mockResolvedValue({
-      id: 'indicador-unico',
-      nome: 'Startups Aceleradas',
-      status: 'ATIVO',
-      deletedAt: null,
-      nucleoId: 'nucleo-1',
-      programaId: 'programa-1',
-    });
     prisma.indicadorRegistro.findFirst.mockResolvedValue(null);
-    prisma.indicadorRegistro.create.mockResolvedValue({ id: 'reg-1' });
+    prisma.indicadorRegistro.create.mockResolvedValue({ id: 'registro-1' });
+  };
 
-    const csvConteudo =
-      'nomeIndicador,nucleo,programa,ano,trimestre,valorRealizado\n' +
-      'Startups Aceleradas,NEI,Aceleração,2024,Q1,10\n' +
-      'Startups Aceleradas,NEI,Aceleração,2024,Q2,20\n' +
-      'Startups Aceleradas,NEI,Aceleração,2024,Q3,30';
+  const indicadorExistente = {
+    id: 'indicador-1',
+    nome: 'Startups Aceleradas',
+    codigo: 'IND-001',
+    status: 'ATIVO',
+    deletedAt: null,
+    nucleoId: 'nucleo-1',
+    programaId: 'programa-1',
+  };
+
+  it('não deve criar indicador quando o indicador do CSV não existe no banco', async () => {
+    mockContextoValido();
+    prisma.indicador.findFirst.mockResolvedValue(null);
 
     const resultado = await service.importarCsv(
       'indicadores.csv',
-      csvConteudo,
+      'nomeIndicador,nucleo,programa,ano,trimestre,valorRealizado\nIndicador Inexistente,NEI,Aceleração,2025,Q1,42.5',
       'user-1',
       Role.ADMINISTRADOR,
     );
 
-    // O indicador deve ser criado apenas UMA vez!
-    expect(prisma.indicador.create).toHaveBeenCalledTimes(1);
+    expect(prisma.indicador.create).not.toHaveBeenCalled();
+    expect(prisma.indicadorRegistro.create).not.toHaveBeenCalled();
+    expect(resultado.status).toBe(StatusImportacao.FALHA);
+    expect(resultado.linhasOk).toBe(0);
+    expect(resultado.erros).toEqual([
+      {
+        linha: 2,
+        mensagem: expect.stringContaining(
+          'Indicador "Indicador Inexistente" não encontrado ou inativo',
+        ),
+      },
+    ]);
+  });
 
-    // Devem ser criados 3 registros associados ao mesmo indicador
-    expect(prisma.indicadorRegistro.create).toHaveBeenCalledTimes(3);
+  it('não deve criar indicador quando o código informado não está cadastrado', async () => {
+    mockContextoValido();
+    prisma.indicador.findFirst.mockResolvedValue(null);
+
+    const resultado = await service.importarCsv(
+      'indicadores.csv',
+      'codigoIndicador,nucleo,programa,ano,trimestre,valorRealizado\nIND-999,NEI,Aceleração,2025,Q1,10',
+      'user-1',
+      Role.ADMINISTRADOR,
+    );
+
+    expect(prisma.indicador.create).not.toHaveBeenCalled();
+    expect(prisma.indicador.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          codigo: 'IND-999',
+          status: 'ATIVO',
+          deletedAt: null,
+        }),
+      }),
+    );
+    expect(resultado.status).toBe(StatusImportacao.FALHA);
+    expect(resultado.erros).toEqual([
+      expect.objectContaining({
+        mensagem: expect.stringContaining('IND-999'),
+      }),
+    ]);
+  });
+
+  it('deve registrar erro na linha inválida e continuar processando as linhas válidas', async () => {
+    mockContextoValido();
+    prisma.indicador.findFirst.mockImplementation(({ where }) =>
+      Promise.resolve(
+        where.nome?.equals === 'Startups Aceleradas'
+          ? indicadorExistente
+          : null,
+      ),
+    );
+
+    const resultado = await service.importarCsv(
+      'indicadores.csv',
+      'nomeIndicador,nucleo,programa,ano,trimestre,valorRealizado\n' +
+        'Indicador Fantasma,NEI,Aceleração,2025,Q1,5\n' +
+        'Startups Aceleradas,NEI,Aceleração,2025,Q1,12',
+      'user-1',
+      Role.ADMINISTRADOR,
+    );
+
+    expect(prisma.indicador.create).not.toHaveBeenCalled();
+    expect(prisma.indicadorRegistro.create).toHaveBeenCalledTimes(1);
     expect(prisma.indicadorRegistro.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
-          indicadorId: 'indicador-unico',
-          ano: 2024,
+          indicadorId: 'indicador-1',
+          ano: 2025,
           trimestre: 'Q1',
-          valorRealizado: 10,
+          valorRealizado: 12,
         }),
       }),
     );
-    expect(prisma.indicadorRegistro.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          indicadorId: 'indicador-unico',
-          ano: 2024,
-          trimestre: 'Q2',
-          valorRealizado: 20,
-        }),
-      }),
-    );
-    expect(prisma.indicadorRegistro.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          indicadorId: 'indicador-unico',
-          ano: 2024,
-          trimestre: 'Q3',
-          valorRealizado: 30,
-        }),
-      }),
+    expect(resultado.status).toBe(StatusImportacao.CONCLUIDA_COM_ERROS);
+    expect(resultado.linhasOk).toBe(1);
+    expect(resultado.erros).toEqual([expect.objectContaining({ linha: 2 })]);
+  });
+
+  it('deve vincular medições ao indicador existente buscado por nome, núcleo e programa', async () => {
+    mockContextoValido();
+    prisma.indicador.findFirst.mockResolvedValue(indicadorExistente);
+
+    const resultado = await service.importarCsv(
+      'indicadores.csv',
+      'nucleo,programa,nomeIndicador,ano,trimestre,valorRealizado\nNEI,Aceleração,Startups Aceleradas,2025,Q1,42.5',
+      'user-1',
+      Role.ADMINISTRADOR,
     );
 
+    expect(prisma.indicador.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          nucleoId: 'nucleo-1',
+          programaId: 'programa-1',
+          status: 'ATIVO',
+        }),
+      }),
+    );
+    expect(prisma.indicador.create).not.toHaveBeenCalled();
+    expect(prisma.indicadorRegistro.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          indicadorId: 'indicador-1',
+          valorRealizado: 42.5,
+        }),
+      }),
+    );
+    expect(resultado.status).toBe(StatusImportacao.CONCLUIDA);
+  });
+
+  it('deve reaproveitar o mesmo indicador para múltiplos trimestres sem consultar o banco novamente', async () => {
+    mockContextoValido();
+    prisma.indicador.findFirst.mockResolvedValue(indicadorExistente);
+
+    const resultado = await service.importarCsv(
+      'indicadores.csv',
+      'nomeIndicador,nucleo,programa,ano,trimestre,valorRealizado\n' +
+        'Startups Aceleradas,NEI,Aceleração,2024,Q1,10\n' +
+        'Startups Aceleradas,NEI,Aceleração,2024,Q2,20\n' +
+        'Startups Aceleradas,NEI,Aceleração,2024,Q3,30',
+      'user-1',
+      Role.ADMINISTRADOR,
+    );
+
+    expect(prisma.indicador.findFirst).toHaveBeenCalledTimes(1);
+    expect(prisma.indicador.create).not.toHaveBeenCalled();
+    expect(prisma.indicadorRegistro.create).toHaveBeenCalledTimes(3);
+    for (const [trimestre, valorRealizado] of [
+      ['Q1', 10],
+      ['Q2', 20],
+      ['Q3', 30],
+    ]) {
+      expect(prisma.indicadorRegistro.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            indicadorId: 'indicador-1',
+            ano: 2024,
+            trimestre,
+            valorRealizado,
+          }),
+        }),
+      );
+    }
     expect(resultado.status).toBe(StatusImportacao.CONCLUIDA);
   });
 });
