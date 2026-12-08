@@ -78,6 +78,11 @@ interface DashboardApiResponse {
   indicadores: IndicadorDashboard[];
 }
 
+type AvisoDashboard = { tipo: 'erro' | 'aviso'; texto: string };
+
+const MENSAGEM_SEM_DADOS =
+  'Não existem dados disponíveis para os critérios selecionados.';
+
 function CardMetrica({
   TipoMetrica,
   valAtual,
@@ -215,19 +220,30 @@ export default function TelaDashboard() {
     {},
   );
   const [exportando, setExportando] = useState<string | null>(null);
+  const [aviso, setAviso] = useState<AvisoDashboard | null>(null);
 
-  const exportarCSV = () => {
-    const linhas = indicadoresFiltrados.flatMap((indicador) =>
+  // Linhas exportadas em CSV/Excel: uma por medição do período filtrado
+  const linhasExportacao = () =>
+    indicadoresFiltrados.flatMap((indicador) =>
       filtrarRegistrosPorPeriodo(indicador.registros).map((registro) => ({
         Indicador: indicador.nome,
         Nucleo: indicador.nucleo?.sigla ?? 'Institucional',
         Programa: indicador.programa?.nome ?? 'Geral',
-        Ano: registro.ano ?? 2026,
+        Ano: registro.ano ?? new Date().getFullYear(),
         Trimestre: registro.trimestre,
         Valor: registro.valorRealizado,
-        Meta: registro.metaAplicada ?? indicador.meta,
+        Meta: registro.metaAplicada ?? indicador.meta ?? 'Sem meta',
       })),
     );
+
+  const exportarCSV = () => {
+    const linhas = linhasExportacao();
+
+    // CT-042.03: sem registros não baixa um CSV vazio
+    if (linhas.length === 0) {
+      setAviso({ tipo: 'aviso', texto: MENSAGEM_SEM_DADOS });
+      return;
+    }
 
     const planilha = XLSX.utils.json_to_sheet(linhas);
     const conteudo = XLSX.utils.sheet_to_csv(planilha);
@@ -243,17 +259,13 @@ export default function TelaDashboard() {
   };
 
   const exportarExcel = () => {
-    const dadosIndicadores = indicadoresFiltrados.flatMap((indicador) =>
-      filtrarRegistrosPorPeriodo(indicador.registros).map((registro) => ({
-        Indicador: indicador.nome,
-        Nucleo: indicador.nucleo?.sigla ?? 'Institucional',
-        Programa: indicador.programa?.nome ?? 'Geral',
-        Ano: registro.ano ?? 2026,
-        Trimestre: registro.trimestre,
-        Valor: registro.valorRealizado,
-        Meta: registro.metaAplicada ?? indicador.meta,
-      })),
-    );
+    const dadosIndicadores = linhasExportacao();
+
+    // CT-042.03: exportação consolidada também não sai vazia
+    if (dadosIndicadores.length === 0) {
+      setAviso({ tipo: 'aviso', texto: MENSAGEM_SEM_DADOS });
+      return;
+    }
 
     const dadosProgramas = dadosProgramasPorNucleo.map((item) => ({
       Nucleo: item.nucleo,
@@ -317,6 +329,11 @@ export default function TelaDashboard() {
   };
 
   const exportarPDF = async () => {
+    if (indicadoresFiltrados.length === 0) {
+      setAviso({ tipo: 'aviso', texto: MENSAGEM_SEM_DADOS });
+      return;
+    }
+
     const dashboard = document.getElementById('dashboard-export');
     const headerEl = document.getElementById('dashboard-pdf-header');
 
@@ -512,6 +529,11 @@ export default function TelaDashboard() {
   };
 
   const exportarDashboardPNG = async () => {
+    if (indicadoresFiltrados.length === 0) {
+      setAviso({ tipo: 'aviso', texto: MENSAGEM_SEM_DADOS });
+      return;
+    }
+
     const dashboard = document.getElementById('dashboard-export');
     if (!dashboard) {
       alert('Não foi possível localizar o dashboard.');
@@ -1164,6 +1186,27 @@ export default function TelaDashboard() {
               </div>
             </div>
           </header>
+
+          {aviso && (
+            <div
+              role="alert"
+              className={`no-export mb-4 flex items-start justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${
+                aviso.tipo === 'erro'
+                  ? 'bg-rose-50 border-rose-200 text-rose-700'
+                  : 'bg-amber-50 border-amber-200 text-amber-800'
+              }`}
+            >
+              <span>{aviso.texto}</span>
+              <button
+                type="button"
+                onClick={() => setAviso(null)}
+                className="shrink-0 p-0.5 cursor-pointer opacity-70 hover:opacity-100"
+                aria-label="Fechar aviso"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          )}
 
           {/* Grade de Cards Métricas */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 lg:gap-6 mb-6">
