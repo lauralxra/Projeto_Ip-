@@ -1,4 +1,10 @@
-import { useEffect, useState } from 'react';
+import {
+  Component,
+  useEffect,
+  useState,
+  type ErrorInfo,
+  type ReactNode,
+} from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { NavBar } from './NavBar';
 import { User } from './UserBar';
@@ -14,6 +20,8 @@ import {
   X,
   Camera,
   Palette,
+  RotateCcw,
+  AlertTriangle,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -77,6 +85,69 @@ interface DashboardApiResponse {
   total: number;
   indicadores: IndicadorDashboard[];
 }
+
+type AvisoDashboard = { tipo: 'erro' | 'aviso'; texto: string };
+
+// Anos oferecidos no filtro de período: o corrente e os dois anteriores
+const ANO_ATUAL = new Date().getFullYear();
+const ANOS_DISPONIVEIS = [ANO_ATUAL, ANO_ATUAL - 1, ANO_ATUAL - 2];
+const TRIMESTRES = ['Q1', 'Q2', 'Q3', 'Q4'];
+
+const MENSAGEM_SEM_DADOS =
+  'Não existem dados disponíveis para os critérios selecionados.';
+
+// CT-019.04: limites de volume por exportação (evita travar o navegador e gerar
+// arquivos gigantes); acima deles o usuário precisa refinar os filtros
+const LIMITE_GRAFICOS_EXPORTACAO = 40;
+const LIMITE_REGISTROS_EXPORTACAO = 5000;
+
+const ignorarNaExportacao = (node: HTMLElement) =>
+  !(
+    node instanceof HTMLElement &&
+    (node.classList.contains('no-export') || node.id === 'menu-exportacao')
+  );
+
+// CT-019.05: uma captura vazia ou inválida vira erro, para nunca baixar arquivo
+// corrompido
+async function capturarPng(elemento: HTMLElement, backgroundColor: string) {
+  const dataUrl = await toPng(elemento, {
+    pixelRatio: 2,
+    backgroundColor,
+    filter: ignorarNaExportacao,
+    skipFonts: true,
+  });
+  const prefixo = 'data:image/png;base64,';
+  if (!dataUrl.startsWith(prefixo) || dataUrl.length <= prefixo.length + 64) {
+    throw new Error('A captura do gráfico gerou uma imagem vazia.');
+  }
+  return dataUrl;
+}
+
+function baixarArquivo(href: string, nome: string) {
+  const link = document.createElement('a');
+  link.href = href;
+  link.download = nome;
+  link.click();
+}
+
+// Salva o PDF só depois de confirmar que o arquivo gerado não está vazio
+function salvarPdf(pdf: jsPDF, nome: string) {
+  const arquivo = pdf.output('blob');
+  if (!arquivo || arquivo.size === 0) {
+    throw new Error('O PDF gerado está vazio.');
+  }
+  const url = URL.createObjectURL(arquivo);
+  baixarArquivo(url, nome);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+const nomeDeArquivo = (titulo: string) =>
+  titulo
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-|-$)/g, '') || 'grafico';
 
 function CardMetrica({
   TipoMetrica,
@@ -186,6 +257,103 @@ function gerarTonsFatia(corBase: string): string[] {
   ];
 }
 
+// UC018: tipos de gráfico disponíveis; o padrão é Área
+const TIPOS_GRAFICO = {
+  area: 'Área',
+  linha: 'Linha',
+  coluna: 'Colunas',
+  pizza: 'Pizza',
+  rosca: 'Rosca',
+} as const;
+type TipoGrafico = keyof typeof TIPOS_GRAFICO;
+const TIPO_GRAFICO_PADRAO: TipoGrafico = 'area';
+const ehTipoGrafico = (valor: string): valor is TipoGrafico =>
+  Object.prototype.hasOwnProperty.call(TIPOS_GRAFICO, valor);
+
+// CT-018.03: Pizza/Rosca mostram partes de um todo; para séries que não se somam
+// ou com muitos períodos a leitura fica enganosa, então pedimos confirmação
+function motivoNaoRecomendado(
+  tipo: TipoGrafico,
+  tipoDado: string | undefined,
+  valores: number[],
+): string | null {
+  if (tipo !== 'pizza' && tipo !== 'rosca') return null;
+  if (tipoDado === 'PERCENTUAL') {
+    return 'Indicadores percentuais não se somam, então as fatias não representam partes de um total.';
+  }
+  if (valores.length < 2) {
+    return 'Com menos de dois períodos não há partes para comparar.';
+  }
+  if (valores.length > 6) {
+    return `São ${valores.length} períodos: fatias demais dificultam a leitura da evolução.`;
+  }
+  if (valores.some((v) => v <= 0)) {
+    return 'Há períodos com valor zero ou negativo, que não aparecem como fatias.';
+  }
+  return null;
+}
+
+// CT-018.05: se o gráfico falhar ao renderizar no novo tipo, o card não quebra:
+// avisa o pai, que volta ao tipo anterior e exibe a mensagem de erro
+class GraficoBoundary extends Component<
+  { onErro: (erro: Error) => void; children: ReactNode },
+  { falhou: boolean }
+> {
+  state = { falhou: false };
+
+  static getDerivedStateFromError() {
+    return { falhou: true };
+  }
+
+  componentDidCatch(erro: Error, info: ErrorInfo) {
+    console.error('Erro ao renderizar gráfico:', erro, info.componentStack);
+    this.props.onErro(erro);
+  }
+
+  render() {
+    return this.state.falhou ? null : this.props.children;
+  }
+}
+
+// CT-019.02: exportação individual do card em PNG ou PDF
+function BotoesExportarCard({
+  cardId,
+  titulo,
+  exportando,
+  onExportar,
+}: {
+  cardId: string;
+  titulo: string;
+  exportando: string | null;
+  onExportar: (cardId: string, titulo: string, formato: 'png' | 'pdf') => void;
+}) {
+  const classe =
+    'flex items-center gap-1.5 text-xs text-[#832b62] hover:text-white bg-[#fcf2f7] hover:bg-[#832b62] border border-[#f5e1ed] hover:border-[#832b62] px-2.5 py-1 rounded-lg transition-colors cursor-pointer disabled:opacity-50';
+
+  return (
+    <div className="no-export flex items-center gap-1.5 shrink-0">
+      {(['png', 'pdf'] as const).map((formato) => {
+        const salvando = exportando === `${cardId}:${formato}`;
+        return (
+          <button
+            key={formato}
+            type="button"
+            disabled={exportando !== null}
+            onClick={() => onExportar(cardId, titulo, formato)}
+            className={classe}
+            title={`Baixar este gráfico em ${formato.toUpperCase()}`}
+          >
+            {formato === 'png' ? <Camera size={13} /> : <Download size={13} />}
+            <span className="font-medium">
+              {salvando ? 'Salvando...' : formato.toUpperCase()}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 export default function TelaDashboard() {
   const [searchParams, setSearchParams] = useSearchParams();
   const indicadorIdParam = searchParams.get('indicadorId');
@@ -198,6 +366,11 @@ export default function TelaDashboard() {
     { id: string; nome: string; nucleoId?: string | null }[]
   >([]);
   const [periodoFiltro, setPeriodoFiltro] = useState('Todos os períodos');
+  // CT-017.01: trimestre enviado à API, que compara com a meta do trimestre
+  const [trimestreFiltro, setTrimestreFiltro] = useState('');
+  // CT-051.04: incrementa ao voltar para a aba para recarregar metas alteradas
+  // ou removidas em outra tela/aba
+  const [versaoDados, setVersaoDados] = useState(0);
   const [totalUsuarios, setTotalUsuarios] = useState(0);
   const [indicadores, setIndicadores] = useState<IndicadorDashboard[]>([]);
   const [carregando, setCarregando] = useState(true);
@@ -207,27 +380,122 @@ export default function TelaDashboard() {
     { nucleoId: string | null; _count: { id: number } }[]
   >([]);
   const [menuExportacaoAberto, setMenuExportacaoAberto] = useState(false);
-  const [tiposGraficos, setTiposGraficos] = useState<Record<string, string>>(
-    {},
-  );
+  const [tiposGraficos, setTiposGraficos] = useState<
+    Record<string, TipoGrafico>
+  >({});
+  // Último tipo que renderizou sem erro, para restaurar em caso de falha
+  const [tiposAnteriores, setTiposAnteriores] = useState<
+    Record<string, TipoGrafico>
+  >({});
+  const [errosGrafico, setErrosGrafico] = useState<Record<string, string>>({});
+  const [confirmacaoTipo, setConfirmacaoTipo] = useState<{
+    indicadorId: string;
+    nome: string;
+    tipo: TipoGrafico;
+    motivo: string;
+  } | null>(null);
+
+  const tipoDoGrafico = (indicadorId: string) =>
+    tiposGraficos[indicadorId] ?? TIPO_GRAFICO_PADRAO;
+
+  const aplicarTipoGrafico = (indicadorId: string, tipo: string) => {
+    if (!ehTipoGrafico(tipo)) {
+      setErrosGrafico((e) => ({
+        ...e,
+        [indicadorId]:
+          'Tipo de gráfico inválido. A visualização anterior foi mantida.',
+      }));
+      return;
+    }
+    setTiposAnteriores((a) => ({
+      ...a,
+      [indicadorId]: tipoDoGrafico(indicadorId),
+    }));
+    setErrosGrafico(({ [indicadorId]: _removido, ...resto }) => resto);
+    setTiposGraficos((t) => ({ ...t, [indicadorId]: tipo }));
+  };
+
+  const solicitarTipoGrafico = (
+    indicador: IndicadorDashboard,
+    tipo: string,
+    valores: number[],
+  ) => {
+    const motivo = ehTipoGrafico(tipo)
+      ? motivoNaoRecomendado(tipo, indicador.tipoDado, valores)
+      : null;
+    if (motivo && ehTipoGrafico(tipo)) {
+      setConfirmacaoTipo({
+        indicadorId: indicador.id,
+        nome: indicador.nome,
+        tipo,
+        motivo,
+      });
+      return;
+    }
+    aplicarTipoGrafico(indicador.id, tipo);
+  };
+
+  const falhaAoRenderizarGrafico = (indicadorId: string) => {
+    const falhou = tipoDoGrafico(indicadorId);
+    const anterior = tiposAnteriores[indicadorId] ?? TIPO_GRAFICO_PADRAO;
+    const recuperavel = anterior !== falhou;
+    setTiposGraficos((t) => ({
+      ...t,
+      [indicadorId]: recuperavel ? anterior : TIPO_GRAFICO_PADRAO,
+    }));
+    setErrosGrafico((e) => ({
+      ...e,
+      [indicadorId]: `Não foi possível exibir o gráfico como ${TIPOS_GRAFICO[falhou]}. A visualização anterior foi mantida.`,
+    }));
+  };
   const [corPadraoGlobal, setCorPadraoGlobal] = useState('#832b62');
   const [coresGraficos, setCoresGraficos] = useState<Record<string, string>>(
     {},
   );
   const [exportando, setExportando] = useState<string | null>(null);
+  const [aviso, setAviso] = useState<AvisoDashboard | null>(null);
 
-  const exportarCSV = () => {
-    const linhas = indicadoresFiltrados.flatMap((indicador) =>
+  // Linhas exportadas em CSV/Excel: uma por medição do período filtrado
+  const linhasExportacao = () =>
+    indicadoresFiltrados.flatMap((indicador) =>
       filtrarRegistrosPorPeriodo(indicador.registros).map((registro) => ({
         Indicador: indicador.nome,
         Nucleo: indicador.nucleo?.sigla ?? 'Institucional',
         Programa: indicador.programa?.nome ?? 'Geral',
-        Ano: registro.ano ?? 2026,
+        Ano: registro.ano ?? new Date().getFullYear(),
         Trimestre: registro.trimestre,
         Valor: registro.valorRealizado,
-        Meta: registro.metaAplicada ?? indicador.meta,
+        Meta: registro.metaAplicada ?? indicador.meta ?? 'Sem meta',
       })),
     );
+
+  const dentroDoLimiteDeRegistros = (quantidade: number) => {
+    if (quantidade <= LIMITE_REGISTROS_EXPORTACAO) return true;
+    setAviso({
+      tipo: 'aviso',
+      texto: `A exportação tem ${quantidade} registros e excede o limite de ${LIMITE_REGISTROS_EXPORTACAO}. Refine os filtros de núcleo, programa ou período.`,
+    });
+    return false;
+  };
+
+  const dentroDoLimiteDeGraficos = (quantidade: number) => {
+    if (quantidade <= LIMITE_GRAFICOS_EXPORTACAO) return true;
+    setAviso({
+      tipo: 'aviso',
+      texto: `A exportação tem ${quantidade} gráficos e excede o limite de ${LIMITE_GRAFICOS_EXPORTACAO}. Refine os filtros de núcleo, programa ou período.`,
+    });
+    return false;
+  };
+
+  const exportarCSV = () => {
+    const linhas = linhasExportacao();
+
+    // CT-042.03: sem registros não baixa um CSV vazio
+    if (linhas.length === 0) {
+      setAviso({ tipo: 'aviso', texto: MENSAGEM_SEM_DADOS });
+      return;
+    }
+    if (!dentroDoLimiteDeRegistros(linhas.length)) return;
 
     const planilha = XLSX.utils.json_to_sheet(linhas);
     const conteudo = XLSX.utils.sheet_to_csv(planilha);
@@ -243,17 +511,14 @@ export default function TelaDashboard() {
   };
 
   const exportarExcel = () => {
-    const dadosIndicadores = indicadoresFiltrados.flatMap((indicador) =>
-      filtrarRegistrosPorPeriodo(indicador.registros).map((registro) => ({
-        Indicador: indicador.nome,
-        Nucleo: indicador.nucleo?.sigla ?? 'Institucional',
-        Programa: indicador.programa?.nome ?? 'Geral',
-        Ano: registro.ano ?? 2026,
-        Trimestre: registro.trimestre,
-        Valor: registro.valorRealizado,
-        Meta: registro.metaAplicada ?? indicador.meta,
-      })),
-    );
+    const dadosIndicadores = linhasExportacao();
+
+    // CT-042.03: exportação consolidada também não sai vazia
+    if (dadosIndicadores.length === 0) {
+      setAviso({ tipo: 'aviso', texto: MENSAGEM_SEM_DADOS });
+      return;
+    }
+    if (!dentroDoLimiteDeRegistros(dadosIndicadores.length)) return;
 
     const dadosProgramas = dadosProgramasPorNucleo.map((item) => ({
       Nucleo: item.nucleo,
@@ -269,6 +534,10 @@ export default function TelaDashboard() {
       },
       { Informacao: 'Núcleo selecionado', Valor: nucleoFiltro },
       { Informacao: 'Período selecionado', Valor: periodoFiltro },
+      {
+        Informacao: 'Trimestre selecionado',
+        Valor: trimestreFiltro || 'Todos',
+      },
       { Informacao: '', Valor: '' },
       { Informacao: 'INDICADORES GERAIS', Valor: '' },
       { Informacao: 'Total de usuários ativos', Valor: totalUsuarios },
@@ -317,13 +586,21 @@ export default function TelaDashboard() {
   };
 
   const exportarPDF = async () => {
+    if (indicadoresFiltrados.length === 0) {
+      setAviso({ tipo: 'aviso', texto: MENSAGEM_SEM_DADOS });
+      return;
+    }
+    if (!dentroDoLimiteDeGraficos(indicadoresFiltrados.length)) return;
+
     const dashboard = document.getElementById('dashboard-export');
     const headerEl = document.getElementById('dashboard-pdf-header');
 
     if (!dashboard || !headerEl) {
-      alert(
-        'Não foi possível localizar o conteúdo do dashboard para exportação.',
-      );
+      setAviso({
+        tipo: 'erro',
+        texto:
+          'Não foi possível localizar o conteúdo do dashboard para exportação.',
+      });
       return;
     }
 
@@ -338,17 +615,6 @@ export default function TelaDashboard() {
       dashboard.style.overflow = 'visible';
 
       await new Promise<void>((resolve) => setTimeout(resolve, 350));
-
-      const filterNoExport = (node: HTMLElement) => {
-        if (
-          node instanceof HTMLElement &&
-          (node.classList.contains('no-export') ||
-            node.id === 'menu-exportacao')
-        ) {
-          return false;
-        }
-        return true;
-      };
 
       const pdf = new jsPDF({
         orientation: 'landscape',
@@ -366,12 +632,7 @@ export default function TelaDashboard() {
       let currentY = margem;
 
       // 1. Captura e renderiza Cabeçalho e Métricas
-      const imagemHeader = await toPng(headerEl, {
-        pixelRatio: 2,
-        backgroundColor: '#f8fafc',
-        filter: filterNoExport,
-        skipFonts: true,
-      });
+      const imagemHeader = await capturarPng(headerEl, '#f8fafc');
 
       const propsHeader = pdf.getImageProperties(imagemHeader);
       const alturaHeader =
@@ -395,12 +656,7 @@ export default function TelaDashboard() {
 
       if (cards.length === 1) {
         const card = cards[0];
-        const img = await toPng(card, {
-          pixelRatio: 2,
-          backgroundColor: '#ffffff',
-          filter: filterNoExport,
-          skipFonts: true,
-        });
+        const img = await capturarPng(card, '#ffffff');
         const props = pdf.getImageProperties(img);
         const cardWidth = Math.min(larguraDisponivel, 180);
         const h = (props.height * cardWidth) / props.width;
@@ -420,24 +676,14 @@ export default function TelaDashboard() {
           const card1 = cards[i];
           const card2 = i + 1 < cards.length ? cards[i + 1] : null;
 
-          const img1 = await toPng(card1, {
-            pixelRatio: 2,
-            backgroundColor: '#ffffff',
-            filter: filterNoExport,
-            skipFonts: true,
-          });
+          const img1 = await capturarPng(card1, '#ffffff');
           const props1 = pdf.getImageProperties(img1);
           const h1 = (props1.height * colWidth) / props1.width;
 
           let img2: string | null = null;
           let h2 = 0;
           if (card2) {
-            img2 = await toPng(card2, {
-              pixelRatio: 2,
-              backgroundColor: '#ffffff',
-              filter: filterNoExport,
-              skipFonts: true,
-            });
+            img2 = await capturarPng(card2, '#ffffff');
             const props2 = pdf.getImageProperties(img2);
             h2 = (props2.height * colWidth) / props2.width;
           }
@@ -500,10 +746,13 @@ export default function TelaDashboard() {
         );
       }
 
-      pdf.save('dashboard-ipe.pdf');
+      salvarPdf(pdf, 'dashboard-ipe.pdf');
     } catch (erro) {
       console.error('Erro ao exportar PDF:', erro);
-      alert('Não foi possível gerar o PDF.');
+      setAviso({
+        tipo: 'erro',
+        texto: 'Não foi possível gerar o PDF. Nenhum arquivo foi baixado.',
+      });
     } finally {
       dashboard.style.height = alturaOriginal;
       dashboard.style.overflow = overflowOriginal;
@@ -512,9 +761,18 @@ export default function TelaDashboard() {
   };
 
   const exportarDashboardPNG = async () => {
+    if (indicadoresFiltrados.length === 0) {
+      setAviso({ tipo: 'aviso', texto: MENSAGEM_SEM_DADOS });
+      return;
+    }
+    if (!dentroDoLimiteDeGraficos(indicadoresFiltrados.length)) return;
+
     const dashboard = document.getElementById('dashboard-export');
     if (!dashboard) {
-      alert('Não foi possível localizar o dashboard.');
+      setAviso({
+        tipo: 'erro',
+        texto: 'Não foi possível localizar o dashboard.',
+      });
       return;
     }
 
@@ -530,29 +788,15 @@ export default function TelaDashboard() {
 
       await new Promise<void>((resolve) => setTimeout(resolve, 350));
 
-      const imagem = await toPng(dashboard, {
-        pixelRatio: 2,
-        backgroundColor: '#f8fafc',
-        skipFonts: true,
-        filter: (node) => {
-          if (
-            node instanceof HTMLElement &&
-            (node.classList.contains('no-export') ||
-              node.id === 'menu-exportacao')
-          ) {
-            return false;
-          }
-          return true;
-        },
-      });
-
-      const link = document.createElement('a');
-      link.download = 'dashboard-ipe.png';
-      link.href = imagem;
-      link.click();
+      const imagem = await capturarPng(dashboard, '#f8fafc');
+      baixarArquivo(imagem, 'dashboard-ipe.png');
     } catch (erro) {
       console.error('Erro ao exportar PNG do painel:', erro);
-      alert('Não foi possível gerar a imagem do dashboard.');
+      setAviso({
+        tipo: 'erro',
+        texto:
+          'Não foi possível gerar a imagem do dashboard. Nenhum arquivo foi baixado.',
+      });
     } finally {
       dashboard.style.height = alturaOriginal;
       dashboard.style.overflow = overflowOriginal;
@@ -560,46 +804,59 @@ export default function TelaDashboard() {
     }
   };
 
-  const exportarCardPNG = async (cardId: string, titulo: string) => {
+  // CT-019.02: exportação individual de cada card de gráfico (PNG ou PDF). Os
+  // dados do card já vêm do backend no escopo do usuário logado.
+  const exportarCard = async (
+    cardId: string,
+    titulo: string,
+    formato: 'png' | 'pdf',
+  ) => {
     const card = document.getElementById(cardId);
     if (!card) {
-      alert('Não foi possível localizar o gráfico para exportação.');
+      setAviso({
+        tipo: 'erro',
+        texto: 'Não foi possível localizar o gráfico para exportação.',
+      });
       return;
     }
 
-    setExportando(cardId);
+    setExportando(`${cardId}:${formato}`);
 
     try {
-      const dataUrl = await toPng(card, {
-        pixelRatio: 2,
-        backgroundColor: '#ffffff',
-        skipFonts: true,
-        filter: (node) => {
-          if (
-            node instanceof HTMLElement &&
-            (node.classList.contains('no-export') ||
-              node.id === 'menu-exportacao')
-          ) {
-            return false;
-          }
-          return true;
-        },
+      const dataUrl = await capturarPng(card, '#ffffff');
+      const nome = `indicador-${nomeDeArquivo(titulo)}`;
+
+      if (formato === 'png') {
+        baixarArquivo(dataUrl, `${nome}.png`);
+        return;
+      }
+
+      const pdf = new jsPDF({
+        orientation: 'landscape',
+        unit: 'mm',
+        format: 'a4',
       });
-
-      const nomeLimpo = titulo
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/(^-|-$)/g, '');
-
-      const link = document.createElement('a');
-      link.download = `indicador-${nomeLimpo || 'grafico'}.png`;
-      link.href = dataUrl;
-      link.click();
+      const margem = 12;
+      const largura = pdf.internal.pageSize.getWidth() - margem * 2;
+      const alturaMaxima = pdf.internal.pageSize.getHeight() - margem * 2;
+      const props = pdf.getImageProperties(dataUrl);
+      let w = largura;
+      let h = (props.height * w) / props.width;
+      if (h > alturaMaxima) {
+        h = alturaMaxima;
+        w = (props.width * h) / props.height;
+      }
+      pdf.addImage(dataUrl, 'PNG', margem + (largura - w) / 2, margem, w, h);
+      salvarPdf(pdf, `${nome}.pdf`);
     } catch (erro) {
-      console.error('Erro ao exportar imagem PNG:', erro);
-      alert('Não foi possível gerar a imagem PNG do gráfico.');
+      console.error(
+        `Erro ao exportar ${formato.toUpperCase()} do gráfico:`,
+        erro,
+      );
+      setAviso({
+        tipo: 'erro',
+        texto: `Não foi possível gerar o ${formato.toUpperCase()} do gráfico. Nenhum arquivo foi baixado.`,
+      });
     } finally {
       setExportando(null);
     }
@@ -622,30 +879,30 @@ export default function TelaDashboard() {
       setCarregando(true);
 
       try {
-        const anosParaBuscar: number[] = [];
-        if (periodoFiltro === 'Ano de 2026') {
-          anosParaBuscar.push(2026);
-        } else if (periodoFiltro === 'Ano de 2025') {
-          anosParaBuscar.push(2025);
-        } else if (periodoFiltro === 'Ano de 2024') {
-          anosParaBuscar.push(2024);
-        } else if (
-          periodoFiltro === 'Últimos 6 meses' ||
-          periodoFiltro === 'Últimos 12 meses'
-        ) {
-          const anoAtual = new Date().getFullYear();
-          anosParaBuscar.push(anoAtual, anoAtual - 1);
-        } else {
-          // 'Todos os períodos': carrega histórico consolidado de medições
-          anosParaBuscar.push(2024, 2025, 2026);
-        }
+        const anoAtual = new Date().getFullYear();
+        const anoSelecionado = periodoFiltro.startsWith('Ano de ')
+          ? Number(periodoFiltro.replace('Ano de ', ''))
+          : null;
+        const anosParaBuscar: number[] = anoSelecionado
+          ? [anoSelecionado]
+          : periodoFiltro === 'Últimos 6 meses' ||
+              periodoFiltro === 'Últimos 12 meses'
+            ? [anoAtual, anoAtual - 1]
+            : // 'Todos os períodos': carrega histórico consolidado de medições
+              ANOS_DISPONIVEIS;
+
+        const parametroTrimestre = trimestreFiltro
+          ? `&trimestre=${trimestreFiltro}`
+          : '';
 
         const respostas = await Promise.all(
           anosParaBuscar.map(async (ano) => {
             const resp = await fetch(
-              `${API_BASE_URL}/dashboard/indicators?ano=${ano}`,
+              `${API_BASE_URL}/dashboard/indicators?ano=${ano}${parametroTrimestre}`,
               {
                 headers: { Authorization: `Bearer ${token}` },
+                // Sem cache HTTP: metas removidas/alteradas precisam aparecer
+                cache: 'no-store',
               },
             );
             if (!resp.ok) return null;
@@ -727,7 +984,20 @@ export default function TelaDashboard() {
     return () => {
       cancelado = true;
     };
-  }, [periodoFiltro]);
+  }, [periodoFiltro, trimestreFiltro, versaoDados]);
+
+  // CT-051.04: ao voltar para a aba do Dashboard, recarrega os indicadores para
+  // refletir metas alteradas ou removidas na tela de Indicadores
+  useEffect(() => {
+    const recarregarAoVoltar = () => {
+      if (document.visibilityState === 'visible') {
+        setVersaoDados((v) => v + 1);
+      }
+    };
+    document.addEventListener('visibilitychange', recarregarAoVoltar);
+    return () =>
+      document.removeEventListener('visibilitychange', recarregarAoVoltar);
+  }, []);
 
   useEffect(() => {
     const carregarTotalUsuarios = async () => {
@@ -929,6 +1199,8 @@ export default function TelaDashboard() {
                 </span>
                 <span className="text-[11px] bg-slate-100 text-slate-600 px-2.5 py-0.5 rounded-md font-medium">
                   Período: {periodoFiltro}
+                  {trimestreFiltro &&
+                    ` · ${trimestreFiltro.replace('Q', '')}º trimestre`}
                 </span>
               </div>
             </div>
@@ -1018,11 +1290,32 @@ export default function TelaDashboard() {
                   className="appearance-none bg-[#832b62] text-white text-xs font-medium px-3.5 py-2 sm:py-2.5 pr-7 rounded-lg cursor-pointer focus:outline-none max-w-[150px] truncate"
                 >
                   <option>Todos os períodos</option>
-                  <option>Ano de 2026</option>
-                  <option>Ano de 2025</option>
-                  <option>Ano de 2024</option>
+                  {ANOS_DISPONIVEIS.map((ano) => (
+                    <option key={ano}>Ano de {ano}</option>
+                  ))}
                   <option>Últimos 12 meses</option>
                   <option>Últimos 6 meses</option>
+                </select>
+                <ChevronDown
+                  size={13}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-white pointer-events-none"
+                />
+              </div>
+
+              {/* Filtro Trimestre (CT-017.01) */}
+              <div className="relative">
+                <select
+                  value={trimestreFiltro}
+                  onChange={(e) => setTrimestreFiltro(e.target.value)}
+                  aria-label="Filtrar por trimestre"
+                  className="appearance-none bg-[#832b62] text-white text-xs font-medium px-3.5 py-2 sm:py-2.5 pr-7 rounded-lg cursor-pointer focus:outline-none max-w-[150px] truncate"
+                >
+                  <option value="">Todos os trimestres</option>
+                  {TRIMESTRES.map((t) => (
+                    <option key={t} value={t}>
+                      {t.replace('Q', '')}º trimestre
+                    </option>
+                  ))}
                 </select>
                 <ChevronDown
                   size={13}
@@ -1165,6 +1458,27 @@ export default function TelaDashboard() {
             </div>
           </header>
 
+          {aviso && (
+            <div
+              role="alert"
+              className={`no-export mb-4 flex items-start justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${
+                aviso.tipo === 'erro'
+                  ? 'bg-rose-50 border-rose-200 text-rose-700'
+                  : 'bg-amber-50 border-amber-200 text-amber-800'
+              }`}
+            >
+              <span>{aviso.texto}</span>
+              <button
+                type="button"
+                onClick={() => setAviso(null)}
+                className="shrink-0 p-0.5 cursor-pointer opacity-70 hover:opacity-100"
+                aria-label="Fechar aviso"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          )}
+
           {/* Grade de Cards Métricas */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 lg:gap-6 mb-6">
             <CardMetrica
@@ -1248,6 +1562,7 @@ export default function TelaDashboard() {
               {(pesquisaTexto ||
                 nucleoFiltro !== 'Todos os Núcleos' ||
                 programaFiltro !== 'Todos os Programas' ||
+                trimestreFiltro ||
                 indicadorIdParam) && (
                 <button
                   type="button"
@@ -1255,6 +1570,7 @@ export default function TelaDashboard() {
                     setPesquisaTexto('');
                     setNucleoFiltro('Todos os Núcleos');
                     setProgramaFiltro('Todos os Programas');
+                    setTrimestreFiltro('');
                     if (indicadorIdParam) {
                       const params = new URLSearchParams(searchParams);
                       params.delete('indicadorId');
@@ -1285,7 +1601,8 @@ export default function TelaDashboard() {
               ...filtrarRegistrosPorPeriodo(indicador.registros ?? []),
             ]
               .sort((a, b) => {
-                const diferencaAno = (a.ano ?? 2026) - (b.ano ?? 2026);
+                const diferencaAno =
+                  (a.ano ?? ANO_ATUAL) - (b.ano ?? ANO_ATUAL);
 
                 if (diferencaAno !== 0) return diferencaAno;
 
@@ -1314,26 +1631,12 @@ export default function TelaDashboard() {
                   <h3 className="text-sm sm:text-base font-bold text-slate-800 break-words flex-1">
                     {indicador.nome}
                   </h3>
-                  <button
-                    type="button"
-                    disabled={exportando === `card-grafico-${indicador.id}`}
-                    onClick={() =>
-                      exportarCardPNG(
-                        `card-grafico-${indicador.id}`,
-                        indicador.nome,
-                      )
-                    }
-                    className="no-export flex items-center gap-1.5 text-xs text-[#832b62] hover:text-white bg-[#fcf2f7] hover:bg-[#832b62] border border-[#f5e1ed] hover:border-[#832b62] px-2.5 py-1 rounded-lg transition-colors cursor-pointer shrink-0 disabled:opacity-50"
-                    title="Baixar imagem deste gráfico em PNG (com informações do indicador)"
-                  >
-                    <Camera size={13} />
-                    <span className="font-medium hidden sm:inline">
-                      {exportando === `card-grafico-${indicador.id}`
-                        ? 'Salvando...'
-                        : 'Salvar PNG'}
-                    </span>
-                    <span className="font-medium sm:hidden">PNG</span>
-                  </button>
+                  <BotoesExportarCard
+                    cardId={`card-grafico-${indicador.id}`}
+                    titulo={indicador.nome}
+                    exportando={exportando}
+                    onExportar={exportarCard}
+                  />
                 </div>
                 <div className="mb-2 text-[11px] text-slate-500 space-y-0.5">
                   <div>
@@ -1399,21 +1702,37 @@ export default function TelaDashboard() {
                     <span className="text-xs text-slate-500">Visualização</span>
 
                     <select
-                      value={tiposGraficos[indicador.id] || 'area'}
+                      value={tipoDoGrafico(indicador.id)}
                       onChange={(e) =>
-                        setTiposGraficos((anteriores) => ({
-                          ...anteriores,
-                          [indicador.id]: e.target.value,
-                        }))
+                        solicitarTipoGrafico(
+                          indicador,
+                          e.target.value,
+                          dadosHistoricoTrimestres.map((d) => d.valor),
+                        )
                       }
                       className="text-xs border border-slate-200 rounded-lg px-2.5 py-1.5 bg-white text-slate-700 focus:outline-none"
                     >
-                      <option value="area">Área</option>
-                      <option value="linha">Linha</option>
-                      <option value="coluna">Colunas</option>
-                      <option value="pizza">Pizza</option>
-                      <option value="rosca">Rosca</option>
+                      {Object.entries(TIPOS_GRAFICO).map(([valor, rotulo]) => (
+                        <option key={valor} value={valor}>
+                          {rotulo}
+                        </option>
+                      ))}
                     </select>
+
+                    {/* CT-018.04: volta ao tipo padrão (Área) */}
+                    {tipoDoGrafico(indicador.id) !== TIPO_GRAFICO_PADRAO && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          aplicarTipoGrafico(indicador.id, TIPO_GRAFICO_PADRAO)
+                        }
+                        className="flex items-center gap-1 text-xs text-slate-500 hover:text-[#832b62] cursor-pointer"
+                        title="Restaurar o tipo de gráfico padrão (Área)"
+                      >
+                        <RotateCcw size={12} />
+                        <span>Restaurar padrão</span>
+                      </button>
+                    )}
                   </div>
 
                   {/* Seletor de Cores do Gráfico */}
@@ -1463,155 +1782,185 @@ export default function TelaDashboard() {
                   </div>
                 </div>
 
+                {errosGrafico[indicador.id] && (
+                  <p
+                    role="alert"
+                    className="no-export flex items-center gap-1.5 text-xs text-rose-700 bg-rose-50 border border-rose-100 rounded-lg px-2.5 py-1.5 mb-2"
+                  >
+                    <AlertTriangle size={13} className="shrink-0" />
+                    {errosGrafico[indicador.id]}
+                  </p>
+                )}
+
                 <div className="h-64 w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <>
-                      {(tiposGraficos[indicador.id] || 'area') === 'area' && (
-                        <AreaChart
-                          data={dadosHistoricoTrimestres}
-                          margin={{ top: 22, right: 18, left: -10, bottom: 0 }}
-                        >
-                          <defs>
-                            <linearGradient
-                              id={`corIndicador-${indicador.id}`}
-                              x1="0"
-                              y1="0"
-                              x2="0"
-                              y2="1"
-                            >
-                              <stop
-                                offset="5%"
-                                stopColor={corAtual}
-                                stopOpacity={0.3}
-                              />
-                              <stop
-                                offset="95%"
-                                stopColor={corAtual}
-                                stopOpacity={0}
-                              />
-                            </linearGradient>
-                          </defs>
-                          <CartesianGrid strokeDasharray="3 3" />
-                          <XAxis dataKey="periodo" fontSize={12} />
-                          <YAxis fontSize={12} />
-                          <Tooltip />
-                          <Area
-                            type="monotone"
-                            dataKey="valor"
-                            stroke={corAtual}
-                            strokeWidth={3}
-                            fill={`url(#corIndicador-${indicador.id})`}
-                            isAnimationActive={false}
-                            dot={{
-                              r: 4,
-                              fill: corAtual,
-                              stroke: '#ffffff',
-                              strokeWidth: 2,
-                            }}
-                          >
-                            <LabelList
-                              dataKey="valor"
-                              position="top"
-                              offset={8}
-                              fill="#4a1836"
-                              fontSize={11}
-                              fontWeight={600}
-                            />
-                          </Area>
-                        </AreaChart>
-                      )}
-
-                      {tiposGraficos[indicador.id] === 'linha' && (
-                        <LineChart
-                          data={dadosHistoricoTrimestres}
-                          margin={{ top: 22, right: 18, left: -10, bottom: 0 }}
-                        >
-                          <CartesianGrid strokeDasharray="3 3" />
-                          <XAxis dataKey="periodo" fontSize={12} />
-                          <YAxis fontSize={12} />
-                          <Tooltip />
-                          <Line
-                            type="monotone"
-                            dataKey="valor"
-                            stroke={corAtual}
-                            strokeWidth={3}
-                            isAnimationActive={false}
-                            dot={{
-                              r: 4,
-                              fill: corAtual,
-                              stroke: '#ffffff',
-                              strokeWidth: 2,
-                            }}
-                          >
-                            <LabelList
-                              dataKey="valor"
-                              position="top"
-                              offset={8}
-                              fill="#4a1836"
-                              fontSize={11}
-                              fontWeight={600}
-                            />
-                          </Line>
-                        </LineChart>
-                      )}
-
-                      {tiposGraficos[indicador.id] === 'coluna' && (
-                        <BarChart
-                          data={dadosHistoricoTrimestres}
-                          margin={{ top: 22, right: 18, left: -10, bottom: 0 }}
-                        >
-                          <CartesianGrid strokeDasharray="3 3" />
-                          <XAxis dataKey="periodo" fontSize={12} />
-                          <YAxis fontSize={12} />
-                          <Tooltip />
-                          <Bar
-                            dataKey="valor"
-                            fill={corAtual}
-                            radius={[5, 5, 0, 0]}
-                            isAnimationActive={false}
-                          >
-                            <LabelList
-                              dataKey="valor"
-                              position="top"
-                              offset={6}
-                              fill="#4a1836"
-                              fontSize={11}
-                              fontWeight={600}
-                            />
-                          </Bar>
-                        </BarChart>
-                      )}
-
-                      {(tiposGraficos[indicador.id] === 'pizza' ||
-                        tiposGraficos[indicador.id] === 'rosca') && (
-                        <PieChart>
-                          <Tooltip />
-                          <Legend />
-                          <Pie
+                  <GraficoBoundary
+                    key={tipoDoGrafico(indicador.id)}
+                    onErro={() => falhaAoRenderizarGrafico(indicador.id)}
+                  >
+                    <ResponsiveContainer width="100%" height="100%">
+                      <>
+                        {tipoDoGrafico(indicador.id) === 'area' && (
+                          <AreaChart
                             data={dadosHistoricoTrimestres}
-                            dataKey="valor"
-                            nameKey="periodo"
-                            cx="50%"
-                            cy="50%"
-                            outerRadius={80}
-                            innerRadius={
-                              tiposGraficos[indicador.id] === 'rosca' ? 45 : 0
-                            }
-                            isAnimationActive={false}
-                            label={({ name, value }) => `${name}: ${value}`}
-                            labelLine={true}
+                            margin={{
+                              top: 22,
+                              right: 18,
+                              left: -10,
+                              bottom: 0,
+                            }}
                           >
-                            {dadosHistoricoTrimestres.map((_, index) => (
-                              <Cell
-                                key={`fatia-${indicador.id}-${index}`}
-                                fill={gerarTonsFatia(corAtual)[index % 5]}
+                            <defs>
+                              <linearGradient
+                                id={`corIndicador-${indicador.id}`}
+                                x1="0"
+                                y1="0"
+                                x2="0"
+                                y2="1"
+                              >
+                                <stop
+                                  offset="5%"
+                                  stopColor={corAtual}
+                                  stopOpacity={0.3}
+                                />
+                                <stop
+                                  offset="95%"
+                                  stopColor={corAtual}
+                                  stopOpacity={0}
+                                />
+                              </linearGradient>
+                            </defs>
+                            <CartesianGrid strokeDasharray="3 3" />
+                            <XAxis dataKey="periodo" fontSize={12} />
+                            <YAxis fontSize={12} />
+                            <Tooltip />
+                            <Area
+                              type="monotone"
+                              dataKey="valor"
+                              stroke={corAtual}
+                              strokeWidth={3}
+                              fill={`url(#corIndicador-${indicador.id})`}
+                              isAnimationActive={false}
+                              dot={{
+                                r: 4,
+                                fill: corAtual,
+                                stroke: '#ffffff',
+                                strokeWidth: 2,
+                              }}
+                            >
+                              <LabelList
+                                dataKey="valor"
+                                position="top"
+                                offset={8}
+                                fill="#4a1836"
+                                fontSize={11}
+                                fontWeight={600}
                               />
-                            ))}
-                          </Pie>
-                        </PieChart>
-                      )}
-                    </>
-                  </ResponsiveContainer>
+                            </Area>
+                          </AreaChart>
+                        )}
+
+                        {tipoDoGrafico(indicador.id) === 'linha' && (
+                          <LineChart
+                            data={dadosHistoricoTrimestres}
+                            margin={{
+                              top: 22,
+                              right: 18,
+                              left: -10,
+                              bottom: 0,
+                            }}
+                          >
+                            <CartesianGrid strokeDasharray="3 3" />
+                            <XAxis dataKey="periodo" fontSize={12} />
+                            <YAxis fontSize={12} />
+                            <Tooltip />
+                            <Line
+                              type="monotone"
+                              dataKey="valor"
+                              stroke={corAtual}
+                              strokeWidth={3}
+                              isAnimationActive={false}
+                              dot={{
+                                r: 4,
+                                fill: corAtual,
+                                stroke: '#ffffff',
+                                strokeWidth: 2,
+                              }}
+                            >
+                              <LabelList
+                                dataKey="valor"
+                                position="top"
+                                offset={8}
+                                fill="#4a1836"
+                                fontSize={11}
+                                fontWeight={600}
+                              />
+                            </Line>
+                          </LineChart>
+                        )}
+
+                        {tipoDoGrafico(indicador.id) === 'coluna' && (
+                          <BarChart
+                            data={dadosHistoricoTrimestres}
+                            margin={{
+                              top: 22,
+                              right: 18,
+                              left: -10,
+                              bottom: 0,
+                            }}
+                          >
+                            <CartesianGrid strokeDasharray="3 3" />
+                            <XAxis dataKey="periodo" fontSize={12} />
+                            <YAxis fontSize={12} />
+                            <Tooltip />
+                            <Bar
+                              dataKey="valor"
+                              fill={corAtual}
+                              radius={[5, 5, 0, 0]}
+                              isAnimationActive={false}
+                            >
+                              <LabelList
+                                dataKey="valor"
+                                position="top"
+                                offset={6}
+                                fill="#4a1836"
+                                fontSize={11}
+                                fontWeight={600}
+                              />
+                            </Bar>
+                          </BarChart>
+                        )}
+
+                        {(tipoDoGrafico(indicador.id) === 'pizza' ||
+                          tipoDoGrafico(indicador.id) === 'rosca') && (
+                          <PieChart>
+                            <Tooltip />
+                            <Legend />
+                            <Pie
+                              data={dadosHistoricoTrimestres}
+                              dataKey="valor"
+                              nameKey="periodo"
+                              cx="50%"
+                              cy="50%"
+                              outerRadius={80}
+                              innerRadius={
+                                tipoDoGrafico(indicador.id) === 'rosca' ? 45 : 0
+                              }
+                              isAnimationActive={false}
+                              label={({ name, value }) => `${name}: ${value}`}
+                              labelLine={true}
+                            >
+                              {dadosHistoricoTrimestres.map((_, index) => (
+                                <Cell
+                                  key={`fatia-${indicador.id}-${index}`}
+                                  fill={gerarTonsFatia(corAtual)[index % 5]}
+                                />
+                              ))}
+                            </Pie>
+                          </PieChart>
+                        )}
+                      </>
+                    </ResponsiveContainer>
+                  </GraficoBoundary>
                 </div>
               </div>
             );
@@ -1633,26 +1982,12 @@ export default function TelaDashboard() {
                       Quantidade de programas ativos por núcleo
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    disabled={exportando === 'card-grafico-programas'}
-                    onClick={() =>
-                      exportarCardPNG(
-                        'card-grafico-programas',
-                        'programas_por_nucleo',
-                      )
-                    }
-                    className="no-export flex items-center gap-1.5 text-xs text-[#832b62] hover:text-white bg-[#fcf2f7] hover:bg-[#832b62] border border-[#f5e1ed] hover:border-[#832b62] px-2.5 py-1 rounded-lg transition-colors cursor-pointer shrink-0 disabled:opacity-50"
-                    title="Baixar imagem deste gráfico em PNG"
-                  >
-                    <Camera size={13} />
-                    <span className="font-medium hidden sm:inline">
-                      {exportando === 'card-grafico-programas'
-                        ? 'Salvando...'
-                        : 'Salvar PNG'}
-                    </span>
-                    <span className="font-medium sm:hidden">PNG</span>
-                  </button>
+                  <BotoesExportarCard
+                    cardId="card-grafico-programas"
+                    titulo="programas-por-nucleo"
+                    exportando={exportando}
+                    onExportar={exportarCard}
+                  />
                 </div>
 
                 {/* Seletor de Cores do Card de Programas */}
@@ -1767,6 +2102,61 @@ export default function TelaDashboard() {
           })()}
         </div>
       </main>
+
+      {/* CT-018.03: confirmação de tipo de gráfico pouco recomendado */}
+      {confirmacaoTipo && (
+        <div
+          className="fixed inset-0 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4 z-50"
+          onClick={() => setConfirmacaoTipo(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="titulo-confirmar-tipo"
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl p-7 max-w-md w-full shadow-2xl"
+          >
+            <div className="flex items-center gap-2.5 mb-3 text-amber-700">
+              <AlertTriangle size={20} />
+              <h2
+                id="titulo-confirmar-tipo"
+                className="text-lg font-bold text-slate-900"
+              >
+                Tipo de gráfico pouco recomendado
+              </h2>
+            </div>
+            <p className="text-sm text-slate-700 mb-1">
+              Exibir <strong>{confirmacaoTipo.nome}</strong> como{' '}
+              <strong>{TIPOS_GRAFICO[confirmacaoTipo.tipo]}</strong>?
+            </p>
+            <p className="text-xs text-slate-500 mb-6">
+              {confirmacaoTipo.motivo} Recomendamos Área ou Colunas.
+            </p>
+            <div className="flex gap-3">
+              <button
+                type="button"
+                onClick={() => setConfirmacaoTipo(null)}
+                className="flex-1 py-2.5 rounded-full border border-slate-800 text-slate-800 font-medium text-xs cursor-pointer"
+              >
+                Manter atual
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  aplicarTipoGrafico(
+                    confirmacaoTipo.indicadorId,
+                    confirmacaoTipo.tipo,
+                  );
+                  setConfirmacaoTipo(null);
+                }}
+                className="flex-1 py-2.5 rounded-full bg-[#3a182d] text-white font-medium text-xs cursor-pointer"
+              >
+                Aplicar mesmo assim
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ==================== BARRA DO USUÁRIO ========================== */}
       <div
