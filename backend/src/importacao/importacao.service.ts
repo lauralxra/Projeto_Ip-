@@ -4,13 +4,11 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import {
-  EscopoIndicador,
   Indicador,
   Nucleo,
   Programa,
   Role,
   StatusImportacao,
-  TipoDadoIndicador,
   TrimestreEnum,
 } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -373,9 +371,7 @@ export class ImportacaoService {
         }
 
         const nome =
-          linha.indicadorNome?.trim() ||
-          linha.indicadorCodigo?.trim() ||
-          'Indicador importado';
+          linha.indicadorNome?.trim() || linha.indicadorCodigo?.trim() || '';
         const codigo = linha.indicadorCodigo?.trim() || null;
 
         const chaveCache = linha.indicadorId
@@ -415,33 +411,21 @@ export class ImportacaoService {
             });
           }
 
-          if (!indicador) {
-            indicador = await this.prisma.indicador.create({
-              data: {
-                nome,
-                codigo,
-                descricao: null,
-                unidadeMedida: linha.unidadeMedida || 'unidade',
-                escopo:
-                  nucleoVinculado || programaVinculado
-                    ? EscopoIndicador.NUCLEO
-                    : EscopoIndicador.INSTITUCIONAL,
-                tipoDado: TipoDadoIndicador.NUMERICO,
-                nucleoId: nucleoVinculado?.id ?? null,
-                programaId: programaVinculado?.id ?? null,
-              },
-            });
-          }
-
           if (indicador) {
             cacheIndicadores.set(chaveCache, indicador);
           }
         }
 
+        // Importação de medições não cadastra indicadores: o indicador precisa
+        // existir previamente (e estar ativo) para receber os valores.
         if (!indicador) {
+          const referencia =
+            linha.indicadorCodigo?.trim() ||
+            linha.indicadorNome?.trim() ||
+            linha.indicadorId;
           erros.push({
             linha: linha.numero,
-            mensagem: 'Indicador não encontrado ou inativo.',
+            mensagem: `Indicador "${referencia}" não encontrado ou inativo. Cadastre o indicador antes de importar as medições.`,
           });
           continue;
         }
