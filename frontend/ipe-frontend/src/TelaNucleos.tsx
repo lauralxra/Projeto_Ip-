@@ -14,12 +14,13 @@ import {
   MoreVertical,
   Pencil,
   Plus,
+  Lock,
   RotateCcw,
   Search,
   Trash2,
 } from 'lucide-react';
 import { UsuarioAtual } from './dados/usuarios';
-import { apiFetch, mensagemDeErro } from './api/cliente';
+import { apiFetch, ErroApi, mensagemDeErro } from './api/cliente';
 import { nucleoDaApi, type NucleoApi } from './api/mapeadores';
 import { definirNucleosDoUsuario } from './api/usuarioAtual';
 
@@ -138,17 +139,38 @@ function MenuAcoesNucleo({
   );
 }
 
+const MENSAGEM_SEM_PERMISSAO_EDICAO =
+  'Permissão negada: apenas o perfil Administrador pode editar núcleos.';
+
 export default function TelaNucleos() {
   const [nucleos, setNucleos] = useState<Nucleo[]>([]);
   const [termoPesquisa, setTermoPesquisa] = useState('');
   const [filtroStatus, setFiltroStatus] = useState<
     'TODOS' | 'ATIVO' | 'INATIVO'
   >('TODOS');
-  const [mensagemFeedback, setMensagemFeedback] = useState<string | null>(null);
+  const [mensagemFeedback, setMensagemFeedback] = useState<{
+    tipo: 'sucesso' | 'erro';
+    texto: string;
+  } | null>(null);
 
   const exibirFeedback = (texto: string) => {
-    setMensagemFeedback(texto);
+    setMensagemFeedback({ tipo: 'sucesso', texto });
   };
+  const exibirErro = (texto: string) => {
+    setMensagemFeedback({ tipo: 'erro', texto });
+  };
+
+  // CT-024.01: o toast some sozinho, mas fica visível mesmo com a lista rolada
+  useEffect(() => {
+    if (!mensagemFeedback) return;
+    const timer = setTimeout(() => setMensagemFeedback(null), 6000);
+    return () => clearTimeout(timer);
+  }, [mensagemFeedback]);
+
+  // CT-022.05: a pesquisa roda sobre a lista carregada; se a carga falhar, a tela
+  // mostra o erro no lugar dos resultados (com opção de tentar de novo)
+  const [carregandoNucleos, setCarregandoNucleos] = useState(true);
+  const [erroCarregamento, setErroCarregamento] = useState<string | null>(null);
 
   // GET /nucleos já respeita o perfil (ADM/EC veem todos; DN/EG, os vinculados)
   const carregarNucleos = async () => {
@@ -157,12 +179,17 @@ export default function TelaNucleos() {
         '/nucleos?limite=100',
       );
       setNucleos(itens.map(nucleoDaApi));
+      setErroCarregamento(null);
       // A sessão guarda todos os núcleos (histórico continua visível no Dashboard);
       // seletores de novos cadastros filtram pelos ATIVOS (RN02)
       definirNucleosDoUsuario(itens);
     } catch (erro) {
       console.error('Erro ao carregar núcleos:', erro);
-      alert('Não foi possível carregar os núcleos: ' + mensagemDeErro(erro));
+      setErroCarregamento(
+        'Não foi possível pesquisar os núcleos: ' + mensagemDeErro(erro),
+      );
+    } finally {
+      setCarregandoNucleos(false);
     }
   };
 
@@ -206,7 +233,7 @@ export default function TelaNucleos() {
           ? statusAtual === 'ATIVO'
           : statusAtual !== 'ATIVO';
 
-    const termo = termoPesquisa.toLowerCase();
+    const termo = termoPesquisa.trim().toLowerCase();
     const matchBusca =
       n.nome.toLowerCase().includes(termo) ||
       n.sigla.toLowerCase().includes(termo) ||
@@ -310,8 +337,9 @@ export default function TelaNucleos() {
   };
 
   const abrirEditarModal = (nucleo: Nucleo) => {
+    // CT-024.03: perfis sem ADM recebem a negação explícita em vez de nada acontecer
     if (UsuarioAtual.tipo !== 'ADM') {
-      alert('Você não possui permissão para editar núcleos.');
+      exibirErro(MENSAGEM_SEM_PERMISSAO_EDICAO);
       return;
     }
     setNucleoSelecionado(nucleo);
@@ -341,33 +369,54 @@ export default function TelaNucleos() {
     if (descricaoForm.trim() !== nucleoSelecionado.descricao)
       alteracoes.descricao = descricaoForm.trim();
 
+    const mudouDados = Object.keys(alteracoes).length > 0;
+    const vaiReativar = statusForm === 'ATIVO' && statusAtual !== 'ATIVO';
+    const vaiDesativar = statusForm !== 'ATIVO' && statusAtual === 'ATIVO';
+
+    if (!mudouDados && !arquivoImagem && !vaiReativar && !vaiDesativar) {
+      exibirErro('Nenhuma alteração foi feita no núcleo.');
+      return;
+    }
+
+    let dadosSalvos = false;
     try {
-      if (Object.keys(alteracoes).length > 0) {
+      if (mudouDados) {
         await apiFetch(`/nucleos/${nucleoSelecionado.id}`, {
           method: 'PATCH',
           body: JSON.stringify(alteracoes),
         });
+        dadosSalvos = true;
       }
       // A imagem tem endpoint próprio
       if (arquivoImagem) {
         await enviarImagem(nucleoSelecionado.id, arquivoImagem);
       }
-      if (statusForm === 'ATIVO' && statusAtual !== 'ATIVO') {
+      if (vaiReativar) {
         await apiFetch(`/nucleos/${nucleoSelecionado.id}/reativar`, {
           method: 'PATCH',
         });
         exibirFeedback('Núcleo reativado com sucesso.');
-      } else {
+      } else if (mudouDados || arquivoImagem) {
+        // CT-024.01 / CT-024.06: dados, imagem ou ambos
         exibirFeedback('Núcleo atualizado com sucesso.');
       }
       setModalEditarAberto(false);
-      if (statusForm !== 'ATIVO' && statusAtual === 'ATIVO') {
+      if (vaiDesativar) {
         // Segue o mesmo fluxo do menu: confirmação + alerta de pendências
         abrirDesativarModal(nucleoSelecionado);
       }
     } catch (erro) {
       // Ex.: 409 quando nome ou sigla já pertencem a outro núcleo
-      alert('Não foi possível salvar o núcleo: ' + mensagemDeErro(erro));
+      if (erro instanceof ErroApi && erro.status === 403) {
+        exibirErro(MENSAGEM_SEM_PERMISSAO_EDICAO);
+        return;
+      }
+      exibirErro(
+        dadosSalvos
+          ? 'Os dados do núcleo foram salvos, mas a imagem não pôde ser atualizada: ' +
+              mensagemDeErro(erro)
+          : 'Não foi possível salvar o núcleo: ' + mensagemDeErro(erro),
+      );
     } finally {
       await carregarNucleos();
     }
@@ -496,20 +545,28 @@ export default function TelaNucleos() {
           </div>
         </header>
 
-        {/* Feedback de ação (toast/banner no padrão IPÊ) */}
+        {/* Feedback de ação (toast no padrão IPÊ, fixo para ficar visível com a lista rolada) */}
         {mensagemFeedback && (
           <div
-            role="status"
-            className="mb-6 flex items-center justify-between gap-3 rounded-2xl bg-[#d5e4d1] px-5 py-3.5 text-sm font-medium text-[#24421e] shadow-xs"
+            role={mensagemFeedback.tipo === 'erro' ? 'alert' : 'status'}
+            className={`fixed bottom-5 right-5 left-5 sm:left-auto sm:max-w-md z-[60] flex items-center justify-between gap-3 rounded-2xl px-5 py-3.5 text-sm font-medium shadow-lg ${
+              mensagemFeedback.tipo === 'erro'
+                ? 'bg-rose-50 border border-rose-200 text-rose-700'
+                : 'bg-[#d5e4d1] text-[#24421e]'
+            }`}
           >
             <div className="flex items-center gap-2.5">
-              <CheckCircle2 size={18} className="shrink-0" />
-              <span>{mensagemFeedback}</span>
+              {mensagemFeedback.tipo === 'erro' ? (
+                <AlertTriangle size={18} className="shrink-0" />
+              ) : (
+                <CheckCircle2 size={18} className="shrink-0" />
+              )}
+              <span>{mensagemFeedback.texto}</span>
             </div>
             <button
               type="button"
               onClick={() => setMensagemFeedback(null)}
-              className="text-xs font-bold text-[#24421e]/70 hover:text-[#24421e] cursor-pointer px-1"
+              className="text-xs font-bold opacity-70 hover:opacity-100 cursor-pointer px-1"
               aria-label="Fechar aviso"
             >
               ✕
@@ -581,6 +638,47 @@ export default function TelaNucleos() {
             ''
           )}
         </div>
+
+        {erroCarregamento && (
+          <div
+            role="alert"
+            className="mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 px-5 py-4 text-sm text-rose-700"
+          >
+            <div className="flex items-center gap-2.5">
+              <AlertTriangle size={18} className="shrink-0" />
+              <span>{erroCarregamento}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setCarregandoNucleos(true);
+                void carregarNucleos();
+              }}
+              className="shrink-0 rounded-full border border-rose-300 px-4 py-1.5 text-xs font-semibold hover:bg-rose-100 cursor-pointer"
+            >
+              Tentar novamente
+            </button>
+          </div>
+        )}
+
+        {carregandoNucleos && (
+          <p className="mb-6 text-sm text-slate-500" role="status">
+            Carregando núcleos...
+          </p>
+        )}
+
+        {!carregandoNucleos &&
+          !erroCarregamento &&
+          nucleosFiltrados.length === 0 && (
+            <div
+              role="status"
+              className="mb-6 rounded-2xl border border-[#832b62]/20 bg-[#f2eff4] p-8 text-center text-sm text-[#3b142f]"
+            >
+              {termoPesquisa.trim()
+                ? `Nenhum núcleo encontrado para "${termoPesquisa.trim()}".`
+                : 'Nenhum núcleo encontrado.'}
+            </div>
+          )}
 
         {/* Lista de Núcleos (Cards) */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
@@ -914,20 +1012,33 @@ export default function TelaNucleos() {
               >
                 Fechar
               </button>
-              {UsuarioAtual.tipo === 'ADM' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const nucleo = nucleoVisualizado;
-                    fecharVisualizarModal();
-                    abrirEditarModal(nucleo);
-                  }}
-                  className="flex-1 py-2.5 rounded-full bg-[#3a182d] text-white font-medium text-xs hover:bg-[#2a1120] transition-colors cursor-pointer flex items-center justify-center gap-1.5"
-                >
+              {/* CT-024.03: o botão aparece para todos; sem ADM, a ação é negada com aviso */}
+              <button
+                type="button"
+                onClick={() => {
+                  const nucleo = nucleoVisualizado;
+                  fecharVisualizarModal();
+                  abrirEditarModal(nucleo);
+                }}
+                aria-disabled={UsuarioAtual.tipo !== 'ADM'}
+                title={
+                  UsuarioAtual.tipo === 'ADM'
+                    ? 'Editar núcleo'
+                    : 'Apenas o perfil Administrador pode editar núcleos'
+                }
+                className={`flex-1 py-2.5 rounded-full font-medium text-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5 ${
+                  UsuarioAtual.tipo === 'ADM'
+                    ? 'bg-[#3a182d] text-white hover:bg-[#2a1120]'
+                    : 'bg-slate-200 text-slate-500'
+                }`}
+              >
+                {UsuarioAtual.tipo === 'ADM' ? (
                   <Pencil size={14} />
-                  <span>Editar</span>
-                </button>
-              )}
+                ) : (
+                  <Lock size={14} />
+                )}
+                <span>Editar</span>
+              </button>
             </div>
           </div>
         </div>
