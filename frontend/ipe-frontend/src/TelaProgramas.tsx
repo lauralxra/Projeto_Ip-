@@ -26,6 +26,7 @@ import { User } from './UserBar';
 import { CustomDropdown } from './CustomDropdown';
 import { NucleosCadastrados, type Nucleo } from './dados/nucleos';
 import { BtnCriar } from './BtnCriar';
+import { DetalhesProgramaModal } from './DetalhesProgramaModal';
 import {
   UsuarioAtual,
   UsuariosCadastrados,
@@ -207,12 +208,14 @@ function MenuAcoesPrograma({
 
 function ProgramaObj({
   programaEmSi,
+  detalhesFunc,
   editFunc,
   arquivarFunc,
   reativarFunc,
   delFunc,
 }: {
   programaEmSi: Programa;
+  detalhesFunc: (obj: Programa) => void;
   editFunc: (obj: Programa) => void;
   arquivarFunc: (obj: Programa) => void;
   reativarFunc: (obj: Programa) => void;
@@ -228,15 +231,20 @@ function ProgramaObj({
         : 'bg-[rgba(102,70,102,0.16)] text-[#3b142f]';
 
   return (
+    // UC029: clicar no card abre os detalhes do programa para qualquer perfil
     <div
-      onClick={() => {
-        if (UsuarioAtual.tipo === 'ADM') {
-          editFunc(programaEmSi);
+      role="button"
+      tabIndex={0}
+      aria-label={`Ver detalhes do programa ${programaEmSi.nome}`}
+      onClick={() => detalhesFunc(programaEmSi)}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          detalhesFunc(programaEmSi);
         }
       }}
-      className={`border-2 border-solid content-stretch flex gap-3.5 sm:gap-4 items-start min-h-[110px] px-3.5 sm:px-[18px] py-3 sm:py-[14px] relative rounded-[12px] shadow-xs hover:shadow-md transition-shadow shrink-0 w-full ${
-        UsuarioAtual.tipo === 'ADM' ? 'cursor-pointer' : ''
-      } ${
+      className={`border-2 border-solid content-stretch flex gap-3.5 sm:gap-4 items-start min-h-[110px] px-3.5 sm:px-[18px] py-3 sm:py-[14px] relative rounded-[12px] shadow-xs hover:shadow-md transition-shadow shrink-0 w-full cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#832b62] ${
         ehAtivo
           ? 'bg-white border-[#3b142f]'
           : 'bg-[#f2eff4] border-[#832b62]/40'
@@ -267,7 +275,10 @@ function ProgramaObj({
 
       <div className="content-stretch flex flex-1 flex-col gap-[6px] relative pr-8 sm:pr-10 min-w-0">
         {UsuarioAtual.tipo == 'ADM' ? (
-          <div className="absolute right-0 top-0 z-10">
+          <div
+            className="absolute right-0 top-0 z-10"
+            onClick={(e) => e.stopPropagation()}
+          >
             <MenuAcoesPrograma
               ehAtivo={ehAtivo}
               onEditar={() => editFunc(programaEmSi)}
@@ -358,7 +369,9 @@ function ProgramaObj({
           {/* Indicadores vinculados (UC29 / BUG-021) */}
           <div className="flex gap-[6px] items-center text-[#832b62]">
             <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#f8edf5] text-[#832b62]">
-              {programaEmSi.totalIndicadores ?? 0} Indicador(es) vinculado(s)
+              {(programaEmSi.totalIndicadores ?? 0) === 1
+                ? '1 indicador vinculado'
+                : `${programaEmSi.totalIndicadores ?? 0} indicadores vinculados`}
             </span>
           </div>
         </div>
@@ -477,11 +490,10 @@ export default function TelaProgramas({
     if (ehAdm) return true;
     if (!n.nucleo) return false;
 
-    // Restringe aos núcleos vinculados ao usuário
-    return nucleosReferencia?.some(
-      (nuUser) =>
-        nuUser.sigla === n.nucleo?.sigla || nuUser.id === n.nucleo?.id,
-    );
+    // Restringe aos núcleos vinculados ao usuário. Compara só pelo id: a
+    // sigla pode se repetir entre núcleos (ex.: um núcleo excluído) e deixava
+    // passar programas de outro núcleo (CT-029)
+    return nucleosReferencia?.some((nuUser) => nuUser.id === n.nucleo?.id);
   });
 
   const programPorNome = programsDoUser.filter(
@@ -505,6 +517,11 @@ export default function TelaProgramas({
   const abrirCriarModal = () => {
     setModalCriacao(true);
   };
+
+  // UC029 — detalhes do programa
+  const [programaDetalhes, setProgramaDetalhes] = useState<Programa | null>(
+    null,
+  );
 
   const [modalEdicao, setModalEdicao] = useState(false);
   const abrirEdicaoModal = (program: Programa) => {
@@ -795,6 +812,7 @@ export default function TelaProgramas({
                   <ProgramaObj
                     key={programa.id}
                     programaEmSi={programa}
+                    detalhesFunc={setProgramaDetalhes}
                     editFunc={abrirEdicaoModal}
                     arquivarFunc={abrirArquivarModal}
                     reativarFunc={handleReativarPrograma}
@@ -818,6 +836,19 @@ export default function TelaProgramas({
         </div>
       </div>
       {/* ==================== TELAS POPUP ======================== */}
+      {/* detalhes (UC029) */}
+      {programaDetalhes && (
+        <DetalhesProgramaModal
+          programa={programaDetalhes}
+          podeEditar={ehAdm}
+          onEditar={() => {
+            const programa = programaDetalhes;
+            setProgramaDetalhes(null);
+            abrirEdicaoModal(programa);
+          }}
+          onClose={() => setProgramaDetalhes(null)}
+        />
+      )}
       {/* criação */}
       {modalCriacao && (
         <div className="fixed inset-0 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4 z-50">
