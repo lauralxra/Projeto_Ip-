@@ -56,6 +56,7 @@ describe('ProgramaService', () => {
     indicador: { updateMany: jest.Mock };
     programaParticipante: { deleteMany: jest.Mock; createMany: jest.Mock };
     user: { count: jest.Mock; findFirst: jest.Mock };
+    auditLog: { findMany: jest.Mock };
     $transaction: jest.Mock;
   };
   let audit: { registrarAcao: jest.Mock };
@@ -94,6 +95,7 @@ describe('ProgramaService', () => {
           nucleos: [{ nucleoId: NUCLEO_ID }],
         }),
       },
+      auditLog: { findMany: jest.fn().mockResolvedValue([]) },
       $transaction: jest.fn(),
     };
     // Transação interativa: o callback recebe o próprio mock como cliente
@@ -365,6 +367,37 @@ describe('ProgramaService', () => {
         deletedAt: null,
         status: StatusRegistro.ATIVO,
         nucleo: { users: { some: { userId: diretor.id } } },
+      });
+      expect(prisma.auditLog.findMany).not.toHaveBeenCalled();
+    });
+
+    it('devolve indicadores vinculados e histórico de alterações (UC029)', async () => {
+      const historico = [
+        {
+          id: 'log-1',
+          acao: AcaoAuditoria.ATUALIZAR,
+          dadosAntigos: { nome: 'Antigo' },
+          dadosNovos: { nome: 'Novo' },
+          createdAt: new Date('2026-01-10T12:00:00Z'),
+          user: { id: 'admin-uuid', nome: 'Admin' },
+        },
+      ];
+      prisma.programa.findFirst.mockResolvedValue({
+        id: PROGRAMA_ID,
+        nome: 'Programa',
+        indicadores: [],
+      });
+      prisma.auditLog.findMany.mockResolvedValue(historico);
+
+      const resultado = await service.findOne(PROGRAMA_ID, admin);
+
+      expect(resultado).toMatchObject({ indicadores: [], historico });
+      expect(argumento(prisma.programa.findFirst).select).toHaveProperty(
+        'indicadores',
+      );
+      expect(argumento(prisma.auditLog.findMany).where).toEqual({
+        entidade: 'Programa',
+        entidadeId: PROGRAMA_ID,
       });
     });
   });

@@ -54,6 +54,9 @@ const SELECT_PROGRAMA = {
   updatedAt: true,
 } satisfies Prisma.ProgramaSelect;
 
+// Quantidade de eventos de auditoria exibidos nos detalhes do programa
+const LIMITE_HISTORICO = 20;
+
 // Data só com dia (coluna DATE): AAAA-MM-DD <-> Date em UTC
 const paraData = (texto: string) => new Date(`${texto}T00:00:00.000Z`);
 const daData = (data: Date | null) =>
@@ -197,6 +200,17 @@ export class ProgramaService {
           select: { id: true, nome: true, status: true },
           orderBy: { nome: 'asc' },
         },
+        // UC029: indicadores vinculados exibidos nos detalhes do programa
+        indicadores: {
+          where: { deletedAt: null, status: StatusRegistro.ATIVO },
+          select: {
+            id: true,
+            nome: true,
+            codigo: true,
+            unidadeMedida: true,
+          },
+          orderBy: { nome: 'asc' },
+        },
       },
     });
 
@@ -204,7 +218,22 @@ export class ProgramaService {
       throw new NotFoundException('Programa não encontrado.');
     }
 
-    return programa;
+    // UC029: histórico de alterações do programa (trilha de auditoria)
+    const historico = await this.prisma.auditLog.findMany({
+      where: { entidade: 'Programa', entidadeId: id },
+      select: {
+        id: true,
+        acao: true,
+        dadosAntigos: true,
+        dadosNovos: true,
+        createdAt: true,
+        user: { select: { id: true, nome: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: LIMITE_HISTORICO,
+    });
+
+    return { ...programa, historico };
   }
 
   async update(id: string, dto: UpdateProgramaDto, autor: AutorAcao) {
