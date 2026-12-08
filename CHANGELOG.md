@@ -1,3 +1,35 @@
+# [1.1.0-dev.42](https://github.com/lauralxra/Projeto_Ip-/compare/v1.1.0-dev.41...v1.1.0-dev.42) (2026-12-08)
+
+
+### Bug Fixes
+
+* **dashboard:** refletir metas trimestrais e removidas no painel (ct-051.04) ([ffd3e52](https://github.com/lauralxra/Projeto_Ip-/commit/ffd3e52106710bada0c4bdd9706666ff28391264))
+* **frontend:** abrir detalhes ao clicar no programa e filtrar escopo por id (ct-029.05) ([3908b3b](https://github.com/lauralxra/Projeto_Ip-/commit/3908b3b7dd312a90befab6847e6edca484077c30))
+* **frontend:** bloquear edicao de medicao em analise ou aprovada (ct-037.01) ([17463b4](https://github.com/lauralxra/Projeto_Ip-/commit/17463b49d79e2ea26f7fb22a21a15c9fe7da0146))
+* **frontend:** confirmar envio para analise em modal e evitar envio duplicado (ct-037.01) ([42a9d0c](https://github.com/lauralxra/Projeto_Ip-/commit/42a9d0c68164b37c8ac1f08e5625605e10122fe1))
+* **frontend:** exibir feedback claro em falha na pesquisa de nucleos (ct-022.05) ([e288bc7](https://github.com/lauralxra/Projeto_Ip-/commit/e288bc75999691043b53cbf1da596d42e34a47fe))
+* **frontend:** exibir toast de sucesso ao atualizar dados ou imagem do nucleo (ct-024.01, ct-024.06) ([ffc9c02](https://github.com/lauralxra/Projeto_Ip-/commit/ffc9c02e47f6136f8f73f2e5646ab8d71e4ca8ce))
+* **frontend:** informar permissao negada ao editar nucleo sem perfil adm (ct-024.03) ([2210a52](https://github.com/lauralxra/Projeto_Ip-/commit/2210a52e884b83f17db7362f7e203983d3543ac9))
+* **frontend:** nao exportar arquivo vazio no dashboard sem dados (ct-042.03) ([91934a6](https://github.com/lauralxra/Projeto_Ip-/commit/91934a6977b1ed862c58def0710293ead271c0e9))
+* **frontend:** recarregar indicadores do dashboard ao voltar para a aba (ct-051.04) ([6e664fb](https://github.com/lauralxra/Projeto_Ip-/commit/6e664fbd4cd737a37368b281b0669af4dcd8d163))
+* **importacao:** nao criar indicadores inexistentes na importacao csv (ct-036.03) ([132101a](https://github.com/lauralxra/Projeto_Ip-/commit/132101a461a4a6f232aac6a8876bf67db2eb829a))
+* **nucleo:** remover import não utilizado no controller spec ([5c7f246](https://github.com/lauralxra/Projeto_Ip-/commit/5c7f246c0a546e2f0a37801f85e8de068a99f31e))
+* **nucleos:** arquivar vínculos em cascata ao excluir núcleo ([f0aec6c](https://github.com/lauralxra/Projeto_Ip-/commit/f0aec6c8d14aec099388ac5d419b7a56ef7925b1))
+* **programa:** restringir diretor de nucleo aos programas dos seus nucleos (ct-029) ([28c80f5](https://github.com/lauralxra/Projeto_Ip-/commit/28c80f598c71df0f9d6eb6b94dab18ab90da6416))
+* **user:** exigir confirmacao por link ao trocar o e-mail do perfil (ct-005.01, ct-005.05) ([eb11f62](https://github.com/lauralxra/Projeto_Ip-/commit/eb11f6272387887cf43711ce2d09ab3daede46f2))
+
+
+### Features
+
+* **frontend:** confirmar tipo de grafico pouco recomendado e restaurar padrao (ct-018.03, ct-018.04, ct-018.05) ([c6f569c](https://github.com/lauralxra/Projeto_Ip-/commit/c6f569c61ed2eac526f78a716b53e19fa6e2b1c1))
+* **frontend:** criar pagina de confirmacao do novo e-mail (uc005) ([7cd1cf6](https://github.com/lauralxra/Projeto_Ip-/commit/7cd1cf662abe97b807ce0c3a9f0bffba73f1ace1))
+* **frontend:** criar painel de detalhes do programa (ct-029.01, ct-029.02, ct-029.03) ([b21a9d8](https://github.com/lauralxra/Projeto_Ip-/commit/b21a9d816c8e4416de7b186b884ae79173907a1c))
+* **frontend:** exibir e-mail pendente de confirmacao e reenvio no perfil (ct-005.01, ct-005.05) ([6fa5204](https://github.com/lauralxra/Projeto_Ip-/commit/6fa5204d755a40a5937fd040d7e67655723a4421))
+* **frontend:** exportar graficos individualmente em pdf e png no dashboard (ct-019.02, ct-019.04, ct-019.05) ([329deae](https://github.com/lauralxra/Projeto_Ip-/commit/329deae3fde19eda434c0fd32552672b7caa8f86))
+* **frontend:** filtrar dashboard por trimestre e anos dinamicos (ct-017.01) ([1d28365](https://github.com/lauralxra/Projeto_Ip-/commit/1d28365127ca5daebca3e955312ae653b69a9370))
+* **mail:** adicionar e-mail de confirmacao de troca de endereco (uc005) ([5477370](https://github.com/lauralxra/Projeto_Ip-/commit/5477370127688339788afa807683938c631028d8))
+* **programa:** incluir indicadores vinculados e historico nos detalhes do programa (ct-029) ([1c392fc](https://github.com/lauralxra/Projeto_Ip-/commit/1c392fc207d6e34ea297cade8291ef442e9553a2))
+
 # [1.1.0-dev.41](https://github.com/lauralxra/Projeto_Ip-/compare/v1.1.0-dev.40...v1.1.0-dev.41) (2026-11-25)
 
 
