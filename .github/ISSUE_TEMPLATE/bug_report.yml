@@ -1,15 +1,15 @@
 name: Relatório de Bug
 description: Registre um erro encontrado durante as rodadas de teste.
-title: "[BUG] TC00.0 - Descrição do bug"
-labels: ["bug"]
-type: "Bug"
+title: '[BUG] TC00.0 - Descrição do bug'
+labels: ['bug']
+type: 'Bug'
 body:
   - type: input
     id: identificador
     attributes:
       label: Identificador Único
       description: Código interno do plano de testes (ex. BUG-TC01.1). O GitHub também gerará um número #ID automático.
-      placeholder: "BUG-TC01.1"
+      placeholder: 'BUG-TC01.1'
     validations:
       required: true
 
@@ -18,7 +18,7 @@ body:
     attributes:
       label: Versão / Build
       description: Versão exata do sistema ou número da build onde o erro ocorreu.
-      placeholder: "v1.0.0-RC2 / build #310"
+      placeholder: 'v1.0.0-RC2 / build #310'
     validations:
       required: true
 
@@ -68,7 +68,7 @@ body:
       description: Sistema operacional, navegador/versão do app e hardware utilizado.
       value: |
         - **Sistema Operacional**: 
-        - **Software / Navegador**: 
+        - **Software / Navegador**:
     validations:
       required: true
 
@@ -79,7 +79,7 @@ body:
       description: Detalhe o que deveria acontecer e o que realmente ocorreu.
       value: |
         - **Comportamento esperado**: 
-        - **Comportamento observado**: 
+        - **Comportamento observado**:
     validations:
       required: true
 
@@ -91,7 +91,7 @@ body:
       value: |
         1. 
         2. 
-        3. 
+        3.
     validations:
       required: true
 
