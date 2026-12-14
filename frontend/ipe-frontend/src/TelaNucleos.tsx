@@ -200,6 +200,10 @@ export default function TelaNucleos() {
   // Modais
   const [modalNovoAberto, setModalNovoAberto] = useState(false);
   const [modalEditarAberto, setModalEditarAberto] = useState(false);
+  // Confirmação antes de gravar a edição do núcleo
+  const [modalConfirmarEdicaoAberto, setModalConfirmarEdicaoAberto] =
+    useState(false);
+  const [salvandoEdicao, setSalvandoEdicao] = useState(false);
 
   // Estado dos formulários
   const [nucleoSelecionado, setNucleoSelecionado] = useState<Nucleo | null>(
@@ -352,33 +356,56 @@ export default function TelaNucleos() {
     setModalEditarAberto(true);
   };
 
-  const handleSalvarEdicao = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!nucleoSelecionado) return;
-
+  // Calcula o que mudou no formulário de edição em relação ao núcleo selecionado
+  const calcularAlteracoesEdicao = (nucleo: Nucleo) => {
     // Nome, sigla e descrição (PATCH /nucleos/:id): envia só o que mudou.
     // O status usa as rotas próprias (/desativar e /reativar) para manter a
     // checagem de pendências (FE-026.01) e a auditoria corretas.
     const statusAtual =
-      (nucleoSelecionado.status ?? 'ATIVO') === 'ATIVO' ? 'ATIVO' : 'INATIVO';
+      (nucleo.status ?? 'ATIVO') === 'ATIVO' ? 'ATIVO' : 'INATIVO';
     const alteracoes: Record<string, string> = {};
-    if (nomeForm.trim() !== nucleoSelecionado.nome)
-      alteracoes.nome = nomeForm.trim();
-    if (siglaForm.trim() !== nucleoSelecionado.sigla)
-      alteracoes.sigla = siglaForm.trim();
-    if (descricaoForm.trim() !== nucleoSelecionado.descricao)
+    if (nomeForm.trim() !== nucleo.nome) alteracoes.nome = nomeForm.trim();
+    if (siglaForm.trim() !== nucleo.sigla) alteracoes.sigla = siglaForm.trim();
+    if (descricaoForm.trim() !== nucleo.descricao)
       alteracoes.descricao = descricaoForm.trim();
 
     const mudouDados = Object.keys(alteracoes).length > 0;
     const vaiReativar = statusForm === 'ATIVO' && statusAtual !== 'ATIVO';
     const vaiDesativar = statusForm !== 'ATIVO' && statusAtual === 'ATIVO';
+    return { alteracoes, mudouDados, vaiReativar, vaiDesativar };
+  };
+
+  // "Salvar" no formulário: valida e pede confirmação antes de gravar
+  const handleSalvarEdicao = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!nucleoSelecionado) return;
+
+    const { mudouDados, vaiReativar, vaiDesativar } =
+      calcularAlteracoesEdicao(nucleoSelecionado);
 
     if (!mudouDados && !arquivoImagem && !vaiReativar && !vaiDesativar) {
       exibirErro('Nenhuma alteração foi feita no núcleo.');
       return;
     }
 
+    // Só desativação: o fluxo de desativar já tem confirmação própria (UC026)
+    if (!mudouDados && !arquivoImagem && !vaiReativar && vaiDesativar) {
+      void confirmarEdicao();
+      return;
+    }
+
+    setModalConfirmarEdicaoAberto(true);
+  };
+
+  // "Confirmar" no modal de confirmação: grava a edição
+  const confirmarEdicao = async () => {
+    if (!nucleoSelecionado) return;
+
+    const { alteracoes, mudouDados, vaiReativar, vaiDesativar } =
+      calcularAlteracoesEdicao(nucleoSelecionado);
+
     let dadosSalvos = false;
+    setSalvandoEdicao(true);
     try {
       if (mudouDados) {
         await apiFetch(`/nucleos/${nucleoSelecionado.id}`, {
@@ -418,6 +445,8 @@ export default function TelaNucleos() {
           : 'Não foi possível salvar o núcleo: ' + mensagemDeErro(erro),
       );
     } finally {
+      setSalvandoEdicao(false);
+      setModalConfirmarEdicaoAberto(false);
       await carregarNucleos();
     }
   };
@@ -1144,6 +1173,51 @@ export default function TelaNucleos() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* --- MODAL 2.1: CONFIRMAÇÃO DE ATUALIZAÇÃO --- */}
+      {modalConfirmarEdicaoAberto && nucleoSelecionado && (
+        <div className="fixed inset-0 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4 z-[60]">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="titulo-confirmar-edicao"
+            className="bg-white rounded-3xl p-8 max-w-sm w-full text-center shadow-2xl animate-in fade-in zoom-in duration-200"
+          >
+            <h2
+              id="titulo-confirmar-edicao"
+              className="text-2xl font-bold text-slate-900 mb-3"
+            >
+              Confirmar atualização
+            </h2>
+            <p className="text-sm text-slate-600 mb-6">
+              Tem certeza que deseja salvar as alterações no núcleo{' '}
+              <span className="font-bold text-slate-900">
+                "{nucleoSelecionado.nome}"
+              </span>
+              ?
+            </p>
+
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                disabled={salvandoEdicao}
+                onClick={() => setModalConfirmarEdicaoAberto(false)}
+                className="flex-1 py-2.5 rounded-full border border-slate-800 text-slate-800 font-medium text-xs hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={salvandoEdicao}
+                onClick={() => void confirmarEdicao()}
+                className="flex-1 py-2.5 rounded-full bg-[#3a182d] text-white font-medium text-xs hover:bg-[#2a1120] transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {salvandoEdicao ? 'Salvando...' : 'Confirmar'}
+              </button>
+            </div>
           </div>
         </div>
       )}
