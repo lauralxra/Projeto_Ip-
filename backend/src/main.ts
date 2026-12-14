@@ -1,22 +1,37 @@
 import 'dotenv/config';
+import type { ServerResponse } from 'http';
 import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
+import { parseCorsOrigins } from './common/cors-origins';
+import { PASTA_UPLOADS } from './common/upload-imagem';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
 
-  // 1. Habilita o CORS para permitir requisições do frontend Vite/React
+  // Permite as requisições do frontend Vite/React (origens separadas por vírgula)
   app.enableCors({
-    origin: 'http://localhost:5173',
+    origin: parseCorsOrigins(process.env.CORS_ORIGIN),
     credentials: true,
   });
 
-  // 2. Define o prefixo global /api para as rotas da aplicação
-  app.setGlobalPrefix('api');
+  const prefixo = process.env.API_PREFIX ?? 'api';
+  app.setGlobalPrefix(prefixo);
 
-  // 3. Validação global de DTOs
+  // Imagens enviadas (fotos de perfil e de núcleos) sob o mesmo prefixo da API,
+  // para passarem pelo mesmo proxy em produção. nosniff impede o navegador de
+  // interpretar o arquivo como outro tipo (ex.: HTML)
+  app.useStaticAssets(PASTA_UPLOADS, {
+    prefix: `/${prefixo}/uploads/`,
+    index: false,
+    dotfiles: 'deny',
+    setHeaders: (res: ServerResponse) => {
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    },
+  });
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,
@@ -25,7 +40,6 @@ async function bootstrap() {
     }),
   );
 
-  // 4. Configuração da documentação Swagger
   const swaggerConfig = new DocumentBuilder()
     .setTitle('Plataforma Instituto Ipê - API')
     .setDescription(
@@ -51,6 +65,6 @@ async function bootstrap() {
     customSiteTitle: 'Instituto Ipê API - Swagger Docs',
   });
 
-  await app.listen(process.env.PORT ?? 3000);
+  await app.listen(process.env.PORT ?? 3001);
 }
 void bootstrap();

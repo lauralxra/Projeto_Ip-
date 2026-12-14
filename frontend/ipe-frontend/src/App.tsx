@@ -1,26 +1,61 @@
-import React from 'react';
+//import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import Login from './Login';
-//import Cadastro from './Cadastro';
-import Dashboard from './Dashboard';
-import Nucleos from './Nucleos';
+import TelaLogin from './TelaLogin';
+import TelaRecuperarSenha from './TelaRecuperarSenha';
+import TelaRedefinirSenha from './TelaRedefinirSenha';
+import TelaConfirmarEmail from './TelaConfirmarEmail';
+import TelaDashboard from './TelaDashboard';
+import TelaNucleos from './TelaNucleos';
+import TelaIndicadores from './TelaIndicadores';
+import TelaUsuarios from './TelaUsuarios';
+import TelaProgramas from './TelaProgramas';
+import TelaHistorico from './TelaHistorico';
+import { lerUsuarioSessao } from './routes/sessao';
+import RotaProtegida from './routes';
+
+function RotaHistoricoProtegida() {
+  const usuario = lerUsuarioSessao();
+
+  if (!usuario) return <Navigate to="/login" replace />;
+  if (
+    usuario.perfil !== 'ADMINISTRADOR' &&
+    usuario.perfil !== 'EQUIPE_GESTAO'
+  ) {
+    return <Navigate to="/dashboard" replace />;
+  }
+
+  return <TelaHistorico />;
+}
 
 export default function App() {
   return (
     <BrowserRouter>
       <Routes>
-        {/* Rota inicial redireciona para a tela de Login */}
+        {/* rota inicial */}
         <Route path="/" element={<Navigate to="/login" replace />} />
 
-        {/* Rotas de Autenticação */}
-        <Route path="/login" element={<Login />} />
-        {/*<Route path="/cadastro" element={<Cadastro />} />*/}
+        <Route path="/login" element={<TelaLogin />} />
+        <Route path="/cadastro" element={<Navigate to="/login" replace />} />
 
-        {/* Rotas Internas do App */}
-        <Route path="/dashboard" element={<Dashboard />} />
-        <Route path="/nucleos" element={<Nucleos />} />
+        <Route path="/recuperar-senha" element={<TelaRecuperarSenha />} />
+        <Route path="/redefinir-senha" element={<TelaRedefinirSenha />} />
+        <Route path="/confirmar-email" element={<TelaConfirmarEmail />} />
 
-        {/* Fallback para evitar tela branca caso a URL não exista */}
+        {/* Rotas internas: exigem sessão válida (sem token, volta ao login) */}
+        <Route element={<RotaProtegida />}>
+          <Route path="/dashboard" element={<TelaDashboard />} />
+          <Route path="/nucleos" element={<TelaNucleos />} />
+          <Route path="/programas" element={<TelaProgramas />} />
+          <Route
+            path="/programas/arquivados"
+            element={<TelaProgramas modoInicial="ARQUIVADO" />}
+          />
+          <Route path="/indicadores" element={<TelaIndicadores />} />
+          <Route path="/historico" element={<RotaHistoricoProtegida />} />
+          <Route path="/usuarios" element={<TelaUsuarios />} />
+        </Route>
+
+        {/* caso a URL não exista */}
         <Route path="*" element={<Navigate to="/login" replace />} />
       </Routes>
     </BrowserRouter>
