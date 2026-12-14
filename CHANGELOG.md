@@ -1,3 +1,10 @@
+# [1.1.0-dev.43](https://github.com/lauralxra/Projeto_Ip-/compare/v1.1.0-dev.42...v1.1.0-dev.43) (2026-12-14)
+
+
+### Bug Fixes
+
+* **frontend:** pedir confirmacao antes de salvar a edicao do nucleo ([3ec7854](https://github.com/lauralxra/Projeto_Ip-/commit/3ec785492a3fa018ada5f8616acb8b3f16898516))
+
 # [1.1.0-dev.42](https://github.com/lauralxra/Projeto_Ip-/compare/v1.1.0-dev.41...v1.1.0-dev.42) (2026-12-08)
 
 
